@@ -201,12 +201,12 @@ urng = f"I{sum_hdr+1}:I{sum_last}"
 put(f"F{s0+2}", f'=IF(COUNT({urng})=0,"–",MAX({urng}))', font(12, b=True, color=GREEN),
     al=Alignment(horizontal="left", vertical="center", indent=1), nf="0%")
 thin_t = Side(style="thin", color=TAUPE)
-put(f"I{s0+2}", f'=IF(AddinOld,"UPDATE ADD-IN",IF(ISTEXT(Zex),"CHECK INPUTS",IF(COUNT({urng})=0,"PENDING",IF(MAX({urng})<=1,"PASS","FAIL"))))', font(10, b=True, color="8C8C8C"),
+put(f"I{s0+2}", f'=IF(AddinOld,"UPDATE ADD-IN",IF(InputError<>"","CHECK INPUTS",IF(COUNT({urng})=0,"PENDING",IF(MAX({urng})<=1,"PASS","FAIL"))))', font(10, b=True, color="8C8C8C"),
     al=C, border=Border(left=thin_t, top=thin_t, bottom=thin_t))
 ws[f"J{s0+2}"].border = Border(top=thin_t, bottom=thin_t)
 ws[f"K{s0+2}"].border = Border(right=thin_t, top=thin_t, bottom=thin_t)
-# the section / grade message when the section can't be checked (e.g. an SHS with Grade 300), else what governs
-put(f"F{s0+3}", f'=IF(ISTEXT(Zex),Zex,IF(COUNT({urng})=0,"","Governs: "&INDEX(D{sum_hdr+1}:D{sum_last},MATCH(MAX({urng}),{urng},0))))',
+# the first input error (e.g. an SHS with Grade 300, a load beyond the span), else what governs
+put(f"F{s0+3}", f'=IF(InputError<>"",InputError,IF(COUNT({urng})=0,"","Governs: "&INDEX(D{sum_hdr+1}:D{sum_last},MATCH(MAX({urng}),{urng},0))))',
     font(7, color=GREY), al=L)
 name("Sum_MaxUtil", f"$F${s0+2}"); name("Sum_Status", f"$I${s0+2}")
 # conditional formats
@@ -214,7 +214,7 @@ ws.conditional_formatting.add(urng, DataBarRule(start_type="num", start_value=0,
                                                 color="9DB3A9", showValue=True))
 red_txt = DifferentialStyle(font=Font(color="C00000", bold=True))
 ws.conditional_formatting.add(urng, Rule(type="expression", dxf=red_txt, formula=[f"AND(ISNUMBER(I{sum_hdr+1}),I{sum_hdr+1}>1)"]))
-ws.conditional_formatting.add(f"F{s0+3}", Rule(type="expression", dxf=red_txt, formula=["ISTEXT(Zex)"]))
+ws.conditional_formatting.add(f"F{s0+3}", Rule(type="expression", dxf=red_txt, formula=['InputError<>""']))
 ws.conditional_formatting.add(f"J{sum_hdr+1}:J{sum_last}", Rule(type="cellIs", operator="equal", formula=['"NG"'],
     dxf=DifferentialStyle(font=Font(color="FFFFFF", bold=True), fill=PatternFill("solid", bgColor="C00000"))))
 ws.conditional_formatting.add(f"J{sum_hdr+1}:J{sum_last}", Rule(type="cellIs", operator="equal", formula=['"OK"'],
@@ -905,6 +905,15 @@ SLSG_ANCHOR = f"{hc(0)}80"
 label(f"{hc(0)}79", "Serviceability, worse of span / tip (OAR.SLS governing)", 7, GREY, i=True)
 dyn(SLSG_ANCHOR, f"=OAR.SLS(SectionSize,Geom,E_mod,IncludeSW,{LOADS},{CRIT_RANGE},PsiL,PsiS,ShearDefl,\"governing\",WindSLSFactor)")
 SG = f"_xlfn.ANCHORARRAY({SLSG_ANCHOR})"
+# first input error the add-in reports ("#OAR! …"), or "": section / grade, then loads and restraints (strength),
+# then serviceability. Drives CHECK INPUTS and the message line in the Design Summary.
+UG = f"_xlfn.ANCHORARRAY({ULS_ANCHOR})"
+label(f"{VC}76", "First input error (\"#OAR! …\" from the add-in), shown in the Design Summary", 7, GREY, i=True)
+def _err(x):
+    return f'IFERROR(IF(LEFT({x},5)="#OAR!",MID({x},7,400),""),"")'
+dyn(f"{VC}77", "=IF(" + _err("Zex") + '<>"",' + _err("Zex") + ",IF(" + _err(f"INDEX({UG},1,1)") + '<>"",'
+    + _err(f"INDEX({UG},1,1)") + "," + _err(f"INDEX({SG},1,1)") + "))", None, font(7, color=GREY))
+name("InputError", f"${VC}$77")
 sls_map = {"Res_Dg": 1, "Res_Dl": 2, "Res_Ds": 3, "Res_Dq": 4, "Res_D1": 5, "Res_Dw": 6}
 for nm, k in sls_map.items():
     cell = names[nm].replace("$", "")
