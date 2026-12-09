@@ -132,17 +132,19 @@ module Members =
                 s.Ag - 2.0 * (bc - eff bc t fyf 40.0) * t - 2.0 * (dc - eff dc t fyf 40.0) * t
         min 1.0 (ae / s.Ag)
 
-    /// Member section constant αb, Table 6.3.3(A) (kf = 1.0) and 6.3.3(B) (kf < 1.0).
-    /// Hot-rolled UB / UC (flange ≤ 40 mm): 0 for kf = 1.0; 0.5 for kf < 1.0 (conservative until Table 6.3.3(B)
-    /// is confirmed – override on the tab if it allows less); hot-rolled channels: 0.5;
-    /// welded from as-rolled plate (WB): 0.5 / 0.5 (flange ≤ 40 mm);
-    /// cold-formed non-stress-relieved RHS / SHS: -0.5 / -0.5.
+    /// Member section constant αb, AS 4100:2020 Table 6.3.3(A) (kf = 1.0) and Table 6.3.3(B) (kf < 1.0):
+    ///   hot-rolled UB / UC, flange ≤ 40 mm:        0 (A), 0 (B);   flange > 40 mm: 1.0 (A), 1.0 (B, "other")
+    ///   welded H / I (WB), as-rolled plate ≤ 40 mm: 0.5 (A), 0.5 (B); flange > 40 mm: 1.0
+    ///     (WB fabricated from flame-cut plates is 0 in Table (A): use the αb override on the tab)
+    ///   hot-rolled channels (PFC):                  0.5 (A), 1.0 (B, "other")
+    ///   cold-formed RHS / SHS (non-stress relieved): -0.5 (A), -0.5 (B)
     let alphaB (s: Section) (kf: float) =
+        let full = kf >= 0.999
         match s.Family with
         | UB
-        | UC -> if s.tf > 40.0 then 1.0 elif kf >= 0.999 then 0.0 else 0.5
+        | UC -> if s.tf > 40.0 then 1.0 else 0.0
         | WB -> if s.tf > 40.0 then 1.0 else 0.5
-        | PFC -> 0.5
+        | PFC -> if full then 0.5 else 1.0
         | RHS
         | SHS -> -0.5
 

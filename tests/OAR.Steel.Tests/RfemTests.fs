@@ -88,10 +88,17 @@ let private worstSeg flange (r: RfemDesignResult) =
 let tests =
     testList
         "RFEM"
-        [ test "αb from Table 6.3.3(A): hot-rolled UB / UC 0, channels 0.5" {
-              near 1e-9 0.0 (Members.alphaB (Sections.find "250UC72.9") 1.0) "250UC72.9"
-              near 1e-9 0.0 (Members.alphaB (Sections.find "530UB82") 1.0) "530UB82"
-              near 1e-9 0.5 (Members.alphaB (Sections.find "200PFC") 1.0) "200PFC"
+        [ test "αb from Tables 6.3.3(A) and (B): UB / UC 0, channels 0.5 (kf = 1) and 1.0 (kf < 1)" {
+              near 1e-9 0.0 (Members.alphaB (Sections.find "250UC72.9") 1.0) "250UC72.9, kf = 1"
+              near 1e-9 0.0 (Members.alphaB (Sections.find "530UB82") 0.95) "530UB82, kf < 1"
+              near 1e-9 0.5 (Members.alphaB (Sections.find "200PFC") 1.0) "200PFC, kf = 1"
+              near 1e-9 1.0 (Members.alphaB (Sections.find "200PFC") 0.95) "200PFC, kf < 1 (other)"
+          }
+
+          test "Minor axis φMsy uses Table 5.2 outstand limits λep 9 / λey 25 (HR)" {
+              let m = Members.sectionMomentY (Sections.find "250UC72.9") 300
+              near 1e-9 25.0 m.Flange.LambdaY "λey"
+              Expect.equal m.Class NonCompact "class (λe = 9.47)"
           }
 
           test "250UC72.9 kf = 1.0 and Cl. 6.3.3 reproduces RFEM's Nc with its αb = 0.5" {
