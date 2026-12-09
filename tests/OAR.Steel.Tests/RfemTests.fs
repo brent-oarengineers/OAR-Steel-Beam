@@ -148,4 +148,53 @@ let tests =
               Expect.isTrue (mys |> List.forall (fun m -> abs (m - mys.Head) < 1.0)) "My equal both sides of the joint"
               let mzs = at 4000.0 |> List.map (fun s -> s.Mz)
               Expect.isTrue (mzs |> List.forall (fun m -> abs (m - mzs.Head) < 1.0)) "Mz equal both sides (sign flipped on member 2)"
+          } 
+          test "import: station rows only, extremes and totals dropped" {
+              let row m x d l n = { MemberNo = m; Location = x; Description = d; Label = l; Specification = ""; N = n; Vy = 0.0; Vz = 0.0; Mt = 0.0; My = 0.0; Mz = 0.0 }
+              let rows = [ row 1 (Some 0.0) "1" "" 1.0; row 1 (Some 2.0) "1" "" 2.0; row 1 (Some 1.0) "Extremes" "N" 9.0; row 1 None "Total" "" 9.0 ]
+              let st = RfemImport.stations rows
+              Expect.equal (st.[1] |> List.map (fun r -> r.N)) [ 1.0; 2.0 ] "station rows"
+          }
+
+          test "import: member set chained from its free end with fewest reversals" {
+              // members listed out of order; member 2 runs backwards (node 3 -> 2)
+              let nodes = Map.ofList [ 1, (1, 2); 2, (3, 2); 3, (3, 4) ]
+              let ordered, warn = RfemImport.chain [ 3; 1; 2 ] nodes
+              Expect.isTrue warn.IsNone "no warning"
+              Expect.equal ordered [ 1, false; 2, true; 3, false ] "order and reversal"
+          }
+
+          test "import: reversed member flips x, Vz and Mz but not My" {
+              let row x vz my mz = { MemberNo = 2; Location = Some x; Description = "2"; Label = ""; Specification = ""; N = 0.0; Vy = 0.0; Vz = vz; Mt = 0.0; My = my; Mz = mz }
+              let st = Map.ofList [ 2, [ row 0.0 -1000.0 0.0 0.0; row 4.0 1000.0 5000.0 2000.0 ] ]
+              let out = RfemImport.stitch [ 2, true ] st (Map.ofList [ 2, 4.0 ])
+              let x0, _, _, vz0, _, my0, mz0 = out.Head
+              near 1e-9 0.0 x0 "x of the first station (member end 2)"
+              near 1e-9 -1.0 vz0 "Vz flipped (kN)"
+              near 1e-9 5.0 my0 "My kept (kN.m)"
+              near 1e-9 -2.0 mz0 "Mz flipped (kN.m)"
+          }
+
+          test "import: classification, specification, section and grade names" {
+              Expect.equal (RfemImport.classify "SLS - Serviceability" "DESIGN_SITUATION_TYPE_SLS_SERVICEABILITY_NZS") "SLS" "SLS"
+              Expect.equal (RfemImport.classify "ULS - Strength" "DESIGN_SITUATION_TYPE_ULS_STRENGTH_AS_NZS") "ULS" "ULS"
+              let t, s, g, l = RfemImport.parseSpecification "Beam | 13 - UC 250x250x72.9 | 7 - 300 (AS/NZS 3678) | L : 4.000 m"
+              Expect.equal (t, s, g) ("Beam", "UC 250x250x72.9", "300 (AS/NZS 3678)") "parts"
+              near 1e-9 4.0 l.Value "length"
+              Expect.equal (RfemImport.gradeNumber "300 (AS/NZS 3678)") (Some 300) "grade"
+              match RfemImport.sectionDesignation "UB 530x209x82" with
+              | Ok sec -> Expect.equal sec.Designation "530UB82" "UB"
+              | Error e -> failtestf "%s" e
+              match RfemImport.sectionDesignation "UC 250x250x72.9" with
+              | Ok sec -> Expect.equal sec.Designation "250UC72.9" "UC"
+              | Error e -> failtestf "%s" e
+          }
+
+          test "import: deflection relative to the line between the unit ends (mm)" {
+              let row x uz = { MemberNo = 1; Location = Some x; Description = "1"; Label = ""; Uy = 0.0; Uz = uz }
+              let st = Map.ofList [ 1, [ row 0.0 0.002; row 2.0 0.010; row 4.0 0.004 ] ]
+              let pts = RfemImport.stitchDeflections [ 1, false ] st (Map.ofList [ 1, 4.0 ])
+              let _, mid, _ = pts.[1]
+              near 1e-9 7.0 mid "10 - (2 + 4)/2"
           } ]
+

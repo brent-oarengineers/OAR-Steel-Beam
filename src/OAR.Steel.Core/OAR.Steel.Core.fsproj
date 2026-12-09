@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <RootNamespace>OAR.Steel</RootNamespace>
-    <Version>0.8.11</Version>
+    <Version>0.9.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
@@ -25,6 +25,7 @@
     <Compile Include="Rfem.fs" />
     <Compile Include="Review.fs" />
     <Compile Include="Inputs.fs" />
+    <Compile Include="RfemImport.fs" />
   </ItemGroup>
 
 </Project>

@@ -6,4 +6,6 @@
   <Reference Path="FSharp.Core.dll" Pack="true" />
   <Reference Path="Microsoft.Office.Interop.Excel.dll" Pack="true" />
   <Reference Path="Office.dll" Pack="true" />
+  <!-- RFEM 6 WebService client for OAR > Import from RFEM -->
+  <Reference Path="Dlubal.RFEMWebServiceLibrary.dll" Pack="true" />
 </DnaLibrary>

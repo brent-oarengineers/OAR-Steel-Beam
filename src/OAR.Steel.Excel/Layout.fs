@@ -250,6 +250,19 @@ module Layout =
         with e ->
             status a ("View graphics failed: " + e.Message)
 
+    /// OAR > Import from RFEM: read the active RFEM 6 model into this workbook's RFEM Data sheet
+    let importRfem () =
+        let a = app ()
+        try
+            let msg = RfemLink.importToActiveWorkbook a (fun s -> status a s)
+            status a msg
+        with e ->
+            status a ("Import from RFEM failed: " + e.Message)
+            System.Windows.Forms.MessageBox.Show("Import from RFEM failed:\n\n" + e.Message, "OAR Steel") |> ignore
+
+    [<ExcelCommand(Name = "OAR.ImportRfem", Description = "Read the active RFEM 6 model (members, member sets, combinations, forces, deflections) into this workbook")>]
+    let importRfemCommand () = importRfem ()
+
     [<ExcelCommand(Name = "OAR.ReviewLoads", Description = "Open the load review window for the active steel beam sheet")>]
     let reviewLoadsCommand () = reviewActiveSheet ()
 
@@ -320,6 +333,10 @@ type Ribbon() =
           <button id="oarClear" label="Clear inputs" onAction="OnClear"
                   screentip="Start a fresh beam: clear the loads and intermediate restraints and reset to a 5 m simply supported span (asks first)." />
         </group>
+        <group id="oarRfemGroup" label="RFEM">
+          <button id="oarImportRfem" label="Import from RFEM" onAction="OnImportRfem"
+                  screentip="Read the active RFEM 6 model into this workbook: members, member sets, ULS / SLS combinations, member forces and deflections. RFEM must be open with its WebService server running. Re-run after any change in RFEM; the restraints on the RFEM tabs are kept." />
+        </group>
       </tab>
     </tabs>
   </ribbon>
@@ -329,3 +346,4 @@ type Ribbon() =
     member _.OnShowAll(_control: IRibbonControl) = Layout.restoreActiveSheet ()
     member _.OnClear(_control: IRibbonControl) = Layout.clearActiveSheetInputs ()
     member _.OnReview(_control: IRibbonControl) = Layout.reviewActiveSheet ()
+    member _.OnImportRfem(_control: IRibbonControl) = Layout.importRfem ()
