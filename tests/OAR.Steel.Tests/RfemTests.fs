@@ -1,0 +1,144 @@
+module RfemTests
+
+open System
+open System.IO
+open Expecto
+open OAR.Steel
+open Helpers
+
+// Benchmarks against the RFEM 6 Steel Design add-on (AS 4100:2020), December 2026.
+//   B1: roof beam model, member 3, 530UB82.0 Grade 300, L = 23.035 m, L/L restraints at L/6,
+//       kt = kl = kr = 1. RFEM maximum design ratio 0.942 (bottom flange, member moment).
+//   B2: member set MS1 (members 1 and 2, member 2 reversed), 250UC72.9 Grade 300, L = 8.0 m, lateral
+//       restraint at midspan, 600 kN compression with biaxial bending, second-order (P-Δ) forces.
+//       RFEM CO4: Ncy = 1731.92 kN, Ncz = 1940.31 kN (αb = 0.5, from its AS/NZS 3678 plate material),
+//       Msy = 295.70 kN.m, Mby = 284.04 kN.m (kl = 1.4), Miy = 181.88 kN.m, η (Cl. 8.4.5) = 0.952.
+// Data: rfem_reader.py output, trimmed to the unit being checked (kN, kN.m, m; deflections mm).
+
+let private dataDir =
+    let built = Path.Combine(AppContext.BaseDirectory, "Data")
+    if Directory.Exists built then built else Path.Combine(__SOURCE_DIRECTORY__, "Data")
+let private num (t: string) = Double.Parse(t, Globalization.CultureInfo.InvariantCulture)
+
+let private rows file =
+    let lines = File.ReadAllLines(Path.Combine(dataDir, file))
+    let h = lines.[0].Split(',')
+    let ix name = Array.findIndex ((=) name) h
+    ix, lines.[1..] |> Array.map (fun l -> l.Split(','))
+
+let private uls tag : RfemCombo list =
+    let ix, rs = rows (sprintf "rfem_%s_forces.csv" tag)
+    rs
+    |> Array.filter (fun c -> c.[ix "Class"] = "ULS")
+    |> Array.groupBy (fun c -> c.[ix "CO"])
+    |> Array.map (fun (co, cs) ->
+        { Id = co
+          Stations =
+            cs
+            |> Array.map (fun c ->
+                { X = num c.[ix "x_m"] * 1000.0
+                  N = num c.[ix "N_kN"] * 1e3
+                  Vy = num c.[ix "Vy_kN"] * 1e3
+                  Vz = num c.[ix "Vz_kN"] * 1e3
+                  Mt = num c.[ix "Mt_kNm"] * 1e6
+                  My = num c.[ix "My_kNm"] * 1e6
+                  Mz = num c.[ix "Mz_kNm"] * 1e6 })
+            |> Array.sortBy (fun s -> s.X)
+            |> List.ofArray })
+    |> List.ofArray
+
+let private sls tag : RfemDeflection list =
+    let ix, rs = rows (sprintf "rfem_%s_defl.csv" tag)
+    rs
+    |> Array.map (fun c ->
+        { Combo = c.[ix "CO"]
+          X = num c.[ix "x_m"] * 1000.0
+          Uz = num c.[ix "uz_rel_mm"]
+          Uy = num c.[ix "uy_rel_mm"] })
+    |> List.ofArray
+
+let private rp x t b =
+    { X = x; Ref = ""; Top = RestraintType.tryParse t; Bottom = RestraintType.tryParse b
+      AlphaMTop = None; AlphaMBottom = None; KlOverrideTop = None; KlOverrideBottom = None }
+
+let private k1 =
+    { KlDown = 1.0; KlUp = 1.0; KrTop = 1.0; KrBottom = 1.0; ContinuousTop = false; ContinuousBottom = false
+      KlTipDown = 2.0; KlTipUp = 1.0 }
+
+let private l1 = 23034.8
+
+let private b1 () =
+    let inp =
+        { Section = Sections.find "530UB82"; Grade = 300; Length = l1
+          Restraints =
+            [ rp 0.0 "F" "F"; rp 3839.1 "L" "L"; rp 7678.3 "L" "L"; rp 11517.4 "L" "L"
+              rp 15356.5 "L" "L"; rp 19195.6 "L" "L"; rp l1 "F" "F" ]
+          K = k1; LeX = Some l1; LeY = Some l1; AlphaB = None; DeflectionRatio = 250.0; DeflectionAbs = None }
+    Rfem.design inp (uls "b1") (sls "b1")
+
+let private b2Input =
+    { Section = Sections.find "250UC72.9"; Grade = 300; Length = 8000.0
+      Restraints = [ rp 0.0 "F" "F"; rp 4000.0 "L" "L"; rp 8000.0 "F" "F" ]
+      K = k1; LeX = None; LeY = None; AlphaB = None; DeflectionRatio = 250.0; DeflectionAbs = None }
+
+let private worstSeg flange (r: RfemDesignResult) =
+    r.Segments |> List.filter (fun c -> c.Flange = flange) |> List.maxBy (fun c -> c.Utilisation)
+
+[<Tests>]
+let tests =
+    testList
+        "RFEM"
+        [ test "αb from Table 6.3.3(A): hot-rolled UB / UC 0, channels 0.5" {
+              near 1e-9 0.0 (Members.alphaB (Sections.find "250UC72.9") 1.0) "250UC72.9"
+              near 1e-9 0.0 (Members.alphaB (Sections.find "530UB82") 1.0) "530UB82"
+              near 1e-9 0.5 (Members.alphaB (Sections.find "200PFC") 1.0) "200PFC"
+          }
+
+          test "250UC72.9 kf = 1.0 and Cl. 6.3.3 reproduces RFEM's Nc with its αb = 0.5" {
+              let s = Sections.find "250UC72.9"
+              near 1e-6 1.0 (Members.formFactor s 300) "kf"
+              // RFEM's tabulated radii of gyration (111, 64.5 mm) isolate the αc calculation
+              within 0.001 1731.92 (Units.toKN (Members.compression s 300 8000.0 111.0 (Some 0.5)).Nc) "Ncy (RFEM major)"
+              within 0.001 1940.31 (Units.toKN (Members.compression s 300 4000.0 64.5 (Some 0.5)).Nc) "Ncz (RFEM minor)"
+          }
+
+          test "B1 roof beam: member 3 governs at 0.942, bottom flange, CO11 – as RFEM" {
+              let r = b1 ()
+              within 0.002 558.9 (Units.toKNm r.MomentX.PhiMs) "φMsx"
+              let g = worstSeg Bottom r
+              Expect.equal g.Combo "CO11" "governing combination"
+              near 1.0 11517.4 g.X1 "segment start"
+              within 0.002 366.8 (Units.toKNm g.MemberCap.PhiMb) "φMbx"
+              near 0.001 0.942 g.Utilisation "utilisation"
+              near 0.002 0.731 (worstSeg Top r).Utilisation "top flange (sagging, CO9)"
+              near 0.002 0.635 r.Deflection.Value.Utilisation "deflection 58.5 / 92.1"
+          }
+
+          test "B2 beam-column with RFEM's settings (αb 0.5, kl 1.4) gives η = 0.952 within 0.5%" {
+              let k = { k1 with KlDown = 1.4 }
+              let r = Rfem.design { b2Input with AlphaB = Some 0.5; K = k } (uls "b2") (sls "b2")
+              within 0.002 266.1 (Units.toKNm r.MomentX.PhiMs) "φMsx (0.9 × 295.70)"
+              within 0.002 (0.9 * 284.04) (Units.toKNm (worstSeg Top r).MemberCap.PhiMb) "φMbx (Le 5.6 m)"
+              let c = r.Combined |> List.filter (fun c -> c.Combo = "CO4") |> List.maxBy (fun c -> c.Biaxial)
+              near 1.0 4000.0 c.X "location"
+              within 0.005 0.952 c.Biaxial "η Cl. 8.4.5 (CO4)"
+              within 0.005 (0.9 * 181.88) (Units.toKNm c.PhiMix) "φMix"
+          }
+
+          test "B2 with AS 4100 αb = 0 for a hot-rolled UC: in-plane governs at 0.891" {
+              let r = Rfem.design b2Input (uls "b2") (sls "b2")
+              near 1e-9 0.0 r.CompressionX.AlphaB "αb"
+              let c = r.Combined |> List.maxBy (fun c -> c.Utilisation)
+              near 0.002 0.891 c.Utilisation "worst combined"
+              Expect.equal c.Basis "Cl. 8.4.2 in-plane" "governing clause"
+              near 0.002 0.808 r.Deflection.Value.Utilisation "deflection 25.9 / 32.0"
+          }
+
+          test "member set stitched across reversed member 2: moments continuous at the joint" {
+              let co4 = uls "b2" |> List.find (fun c -> c.Id = "CO4")
+              let at x = co4.Stations |> List.filter (fun s -> abs (s.X - x) < 1.0)
+              let mys = at 4000.0 |> List.map (fun s -> s.My)
+              Expect.isTrue (mys |> List.forall (fun m -> abs (m - mys.Head) < 1.0)) "My equal both sides of the joint"
+              let mzs = at 4000.0 |> List.map (fun s -> s.Mz)
+              Expect.isTrue (mzs |> List.forall (fun m -> abs (m - mzs.Head) < 1.0)) "Mz equal both sides (sign flipped on member 2)"
+          } ]

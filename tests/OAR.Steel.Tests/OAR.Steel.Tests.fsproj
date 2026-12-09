@@ -23,7 +23,12 @@
     <Compile Include="WindSlsTests.fs" />
     <Compile Include="ReviewTests.fs" />
     <Compile Include="GradeMessageTests.fs" />
+    <Compile Include="RfemTests.fs" />
     <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Data/*.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
