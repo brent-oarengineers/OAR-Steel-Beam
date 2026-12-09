@@ -7,5 +7,8 @@
   <Reference Path="Microsoft.Office.Interop.Excel.dll" Pack="true" />
   <Reference Path="Office.dll" Pack="true" />
   <!-- RFEM 6 WebService client for OAR > Import from RFEM -->
-  <Reference Path="Dlubal.RFEMWebServiceLibrary.dll" Pack="true" />
+  <Reference Path="RFEMWebServiceLibrary.dll" Pack="true" />
+  <!-- WCF facades the Dlubal client is compiled against (forward to System.ServiceModel in .NET Framework) -->
+  <Reference Path="System.ServiceModel.Http.dll" Pack="true" />
+  <Reference Path="System.ServiceModel.Primitives.dll" Pack="true" />
 </DnaLibrary>
