@@ -21,6 +21,8 @@
     <Compile Include="Serviceability.fs" />
     <Compile Include="Capacity.fs" />
     <Compile Include="Uls.fs" />
+    <Compile Include="Members.fs" />
+    <Compile Include="Rfem.fs" />
     <Compile Include="Review.fs" />
     <Compile Include="Inputs.fs" />
   </ItemGroup>
