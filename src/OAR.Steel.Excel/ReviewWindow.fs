@@ -413,7 +413,152 @@ module private Printer =
         doc.PrintPage.Add(fun e -> page info makeScene e)
         doc
 
-type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo) as this =
+/// View graphics > Place on sheet: the picture showing in the window, put on the sheet below the print area
+/// (its own page) and added to the print area, so it prints with the calcs. The case and the ticked parts are
+/// kept with the picture, which is redrawn from the sheet at every print / PDF and OAR > Tidy for print, so
+/// what prints is always current. Delete the picture to drop it.
+module private SheetPicture =
+
+    type XlSheet = Microsoft.Office.Interop.Excel.Worksheet
+    type XlRange = Microsoft.Office.Interop.Excel.Range
+
+    let private shapeName = "OAR_Graphics"
+    let private anchorName = "OAR_GraphicsTop"
+    let private tag = "OAR graphics"
+    /// logical width the picture is drawn at (the window's units), and the pixels per unit of the image
+    let private drawWidth, pixelsPer = 1000.0, 2.4
+
+    /// The sheet's graphics source (beam sheet or RFEM tab), as the window reads it
+    let source (ws: XlSheet) : GraphicsSource =
+        if SheetInputs.isRfemSheet ws then SheetInputs.readRfem ws else Graphics.ofBeam (SheetInputs.read ws)
+
+    let private encode (id: string) (v: ReviewView) =
+        let b x = if x then "1" else "0"
+        String.Join("|", [ tag; id; b v.Loads + b v.Reactions + b v.Shear + b v.Moment + b v.Deflection + b v.Restraints + b v.Limit + b v.Capacity ])
+
+    let private decode (s: string) : (string * ReviewView) option =
+        match (if isNull s then "" else s).Split('|') with
+        | [| t; id; f |] when t = tag && f.Length = 8 ->
+            let at i = f.[i] = '1'
+            Some(id,
+                 { Loads = at 0; Reactions = at 1; Shear = at 2; Moment = at 3; Deflection = at 4; Restraints = at 5; Limit = at 6; Capacity = at 7 })
+        | _ -> None
+
+    let private find (ws: XlSheet) : Microsoft.Office.Interop.Excel.Shape option =
+        [ for o in (ws.Shapes :> Collections.IEnumerable) -> o :?> Microsoft.Office.Interop.Excel.Shape ]
+        |> List.tryFind (fun sh -> sh.Name = shapeName)
+
+    let private colName (n: int) =
+        let rec go n acc = if n <= 0 then acc else go ((n - 1) / 26) (string (char (int 'A' + (n - 1) % 26)) + acc)
+        go n ""
+
+    let private anchorRow (ws: XlSheet) =
+        try
+            Some((ws.Names.Item(box anchorName, Type.Missing, Type.Missing)).RefersToRange.Row)
+        with _ ->
+            None
+
+    let private printArea (ws: XlSheet) : XlRange option =
+        try
+            match ws.PageSetup.PrintArea with
+            | a when not (String.IsNullOrWhiteSpace a) -> Some(ws.Range(a, Type.Missing))
+            | _ -> None
+        with _ ->
+            None
+
+    /// The picture as a PNG file (temporary)
+    let private render (scene: Scene) =
+        let w, h = scene.Width, scene.Height
+        use bmp = new Bitmap(int (w * pixelsPer), int (h * pixelsPer))
+        bmp.SetResolution(float32 (96.0 * pixelsPer), float32 (96.0 * pixelsPer))
+        do
+            use g = Graphics.FromImage bmp
+            g.Clear Color.White
+            g.ScaleTransform(float32 pixelsPer, float32 pixelsPer)
+            Painter.draw g scene
+        let path = IO.Path.Combine(IO.Path.GetTempPath(), "OAR_Graphics_" + Guid.NewGuid().ToString("N") + ".png")
+        bmp.Save(path, Imaging.ImageFormat.Png)
+        path
+
+    /// Put (or replace) the picture of one case on the sheet. Returns what was done, for the status bar.
+    let place (ws: XlSheet) (src: GraphicsSource) (item: ReviewItem) (v: ReviewView) =
+        let case = src.Solve item
+        let scene = case.Draw v drawWidth (drawWidth * 0.72)
+        let file = render scene
+        try
+            let old = find ws
+            let pa = printArea ws
+            // first time: two rows below the print area (or the used range); after that the same place
+            let top =
+                match anchorRow ws with
+                | Some r -> r
+                | None ->
+                    match pa with
+                    | Some r -> r.Row + r.Rows.Count + 1
+                    | None -> ws.UsedRange.Row + ws.UsedRange.Rows.Count + 1
+            old |> Option.iter (fun sh -> sh.Delete())
+            let firstCol, lastCol =
+                match pa with
+                | Some r when r.Columns.Count >= 3 -> r.Column, r.Column + r.Columns.Count - 1
+                | _ -> 1, 11
+            // the picture spans the columns inside the print area's outer ones (B:J on the OAR sheets)
+            let band = ws.Range(ws.Cells.Item(top + 1, firstCol + 1), ws.Cells.Item(top + 1, lastCol - 1))
+            let width = Convert.ToDouble band.Width
+            let height = width * scene.Height / scene.Width
+            let shp =
+                ws.Shapes.AddPicture(file, Microsoft.Office.Core.MsoTriState.msoFalse, Microsoft.Office.Core.MsoTriState.msoTrue,
+                                     float32 (Convert.ToDouble band.Left), float32 (Convert.ToDouble band.Top), float32 width, float32 height)
+            shp.Name <- shapeName
+            shp.AlternativeText <- encode item.Id v
+            shp.Placement <- Microsoft.Office.Interop.Excel.XlPlacement.xlMove
+            let caption = ws.Cells.Item(top, firstCol + 1) :?> XlRange
+            let text = sprintf "View graphics  ·  %s  ·  redrawn %s (at each print, PDF and Tidy for print)" item.Id (DateTime.Now.ToString("dd MMM yyyy HH:mm"))
+            caption.Value2 <- box text
+            caption.Font.Italic <- box true
+            caption.Font.Size <- box 8.0
+            caption.Font.Color <- box (ColorTranslator.ToOle(Color.FromArgb(119, 119, 119)))
+            if (anchorRow ws).IsNone then
+                ws.Names.Add(anchorName, box (sprintf "='%s'!$A$%d" (ws.Name.Replace("'", "''")) top)) |> ignore
+                // its own page
+                try
+                    (ws.Rows.Item(top, Type.Missing) :?> XlRange).PageBreak <- int Microsoft.Office.Interop.Excel.XlPageBreak.xlPageBreakManual
+                with _ ->
+                    ()
+            // print area down to the bottom of the picture
+            let bottom = shp.BottomRightCell.Row
+            let paTop, paBottom =
+                match pa with
+                | Some r -> r.Row, r.Row + r.Rows.Count - 1
+                | None -> 1, bottom
+            if bottom > paBottom then
+                ws.PageSetup.PrintArea <- sprintf "$%s$%d:$%s$%d" (colName firstCol) paTop (colName lastCol) bottom
+            sprintf "View graphics: %s placed on the sheet from row %d (prints on its own page)" item.Id top
+        finally
+            try
+                IO.File.Delete file
+            with _ ->
+                ()
+
+    /// Redraw the sheet's picture, if it has one, from the sheet as it is now. Returns true if it did.
+    let refresh (ws: XlSheet) =
+        match find ws with
+        | None -> false
+        | Some sh ->
+            match decode sh.AlternativeText with
+            | None -> false
+            | Some(id, v) ->
+                let src = source ws
+                let item =
+                    match src.Items |> List.tryFind (fun i -> i.Id = id) with
+                    | Some i -> Some i
+                    | None -> src.Items |> List.tryHead
+                match item with
+                | Some i ->
+                    place ws src i v |> ignore
+                    true
+                | None -> false
+
+type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo, placeOnSheet: GraphicsSource -> ReviewItem -> ReviewView -> string) as this =
     inherit Form()
     let tree =
         new TreeView(Dock = DockStyle.Left, Width = 215, HideSelection = false, ShowLines = false, ShowRootLines = false,
@@ -431,6 +576,7 @@ type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo
     let refresh = new Button(Text = "Refresh from sheet", AutoSize = true, Margin = Padding(12, 0, 0, 0))
     let savePdf = new Button(Text = "Save PDF", AutoSize = true, Margin = Padding(6, 0, 0, 0))
     let print = new Button(Text = "Print…", AutoSize = true, Margin = Padding(6, 0, 0, 0))
+    let toSheet = new Button(Text = "Place on sheet", AutoSize = true, Margin = Padding(6, 0, 0, 0))
     let cbPortrait = new CheckBox(Text = "Portrait", Checked = false, AutoSize = true, Margin = Padding(10, 3, 0, 0))
     let status =
         new Label(Dock = DockStyle.Bottom, Height = 26, TextAlign = ContentAlignment.MiddleLeft, Padding = Padding(10, 0, 0, 0),
@@ -582,7 +728,7 @@ type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo
         status.Text <- hint
         top.Controls.AddRange([| cbLoads :> Control; cbReactions :> Control; cbShear :> Control; cbMoment :> Control
                                  cbDeflection :> Control; cbLimit :> Control; cbCapacity :> Control; cbRestraints :> Control; refresh :> Control; savePdf :> Control
-                                 print :> Control; cbPortrait :> Control |])
+                                 print :> Control; cbPortrait :> Control; toSheet :> Control |])
         this.Controls.Add canvas
         this.Controls.Add top
         this.Controls.Add status
@@ -598,6 +744,17 @@ type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo
             cb.CheckedChanged.Add(fun _ -> redraw ())
         refresh.Click.Add(fun _ -> reload ())
         savePdf.Click.Add(fun _ -> output true)
+        toSheet.Click.Add(fun _ ->
+            match data, solution with
+            | Some d, Some sol ->
+                try
+                    status.Text <- placeOnSheet d sol.Item (view ())
+                with e ->
+                    MessageBox.Show(this, "Couldn't place the picture on the sheet: " + e.Message + "
+
+(A protected sheet has to be unprotected first.)",
+                                    "OAR Steel – Graphics", MessageBoxButtons.OK, MessageBoxIcon.Warning) |> ignore
+            | _ -> ())
         print.Click.Add(fun _ -> output false)
         canvas.Resize.Add(fun _ -> redraw ())
         canvas.MouseLeave.Add(fun _ ->
@@ -670,6 +827,11 @@ module ReviewWindow =
 
     /// Called by the add-in when another sheet (or workbook) is brought forward: an open window switches
     /// to that tab if it is a steel beam sheet, and otherwise keeps showing the beam it had
+    /// Redraw the View graphics pictures placed on a workbook's sheets (before a print or PDF, and on Tidy for
+    /// print), so they show the sheets as they are now. Returns how many were redrawn.
+    let refreshPictures (sheets: Microsoft.Office.Interop.Excel.Worksheet list) =
+        sheets |> List.sumBy (fun ws -> try (if SheetPicture.refresh ws then 1 else 0) with _ -> 0)
+
     /// An RFEM steel member tab (OAR.RFEMRESULTS in W6)
     let isRfemSheet (ws: Microsoft.Office.Interop.Excel.Worksheet) = SheetInputs.isRfemSheet ws
 
@@ -693,7 +855,7 @@ module ReviewWindow =
             else Graphics.ofBeam (SheetInputs.read sheet)
         let info () =
             if SheetInputs.isRfemSheet sheet then SheetInputs.rfemPageInfo sheet else SheetInputs.pageInfo sheet
-        let form = new ReviewForm(load, info)
+        let form = new ReviewForm(load, info, (fun src item v -> SheetPicture.place sheet src item v))
         current <- Some form
         let owner =
             { new IWin32Window with
