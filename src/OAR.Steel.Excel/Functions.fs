@@ -9,7 +9,7 @@ open OAR.Steel
 [<Literal>]
 let Category = "OAR Steel"
 
-let private version = "0.9.5"
+let private version = "0.9.6"
 
 // ---------- conversion helpers ----------
 
@@ -887,6 +887,18 @@ let oarRfemResults
             add (k + ".where") (box where) ""
             add (k + ".util") (match util with Some v -> box v | None -> box "") ""
         add "section" (box sec.Designation) ""
+        // a section override that differs from RFEM's: RFEM's forces and deflections were found with RFEM's
+        // section, so the deflection check is withheld (re-run RFEM) and the tab says so
+        let rfemSection =
+            try
+                match RfemImport.sectionDesignation (RfemImport.readUnit (str unit) (grid units)).Section with
+                | Ok s -> s.Designation
+                | Error _ -> ""
+            with _ ->
+                ""
+        let overridden = not (isMissing secOverride) && not (sec.Designation.Equals(rfemSection, StringComparison.OrdinalIgnoreCase))
+        add "rfemSection" (box rfemSection) ""
+        num' "overridden" (if overridden then 1.0 else 0.0) ""
         num' "grade" (float g) ""
         num' "L" (len / 1000.0) "m"
         add "members" (box members) ""
@@ -942,6 +954,7 @@ let oarRfemResults
             let g' = worst (r.Combined |> List.filter (fun c -> not (Double.IsNaN(f c)))) f
             check k None None (match g' with Some c -> sprintf "%s · %s" c.Combo (xText c.X) | None -> "") (g' |> Option.map f) ""
         (match r.Deflection with
+         | Some _ when overridden -> check "defl" None None "section overridden" None "mm"
          | Some d -> check "defl" (Some d.Delta) (Some d.Limit) (sprintf "%s · %s" d.Combo (xText d.X)) (Some d.Utilisation) "mm"
          | None -> check "defl" None None "no SLS results" None "mm")
         // combined actions working at the governing station

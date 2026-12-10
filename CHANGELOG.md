@@ -3,6 +3,12 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.6 – RFEM tab: section and grade override dropdowns; override withholds deflection
+- **Section override** on the RFEM tab is now a dropdown of the sections in the RFEM section's family (e.g. every UB for a UB from RFEM, largest first; every section if the family isn't recognised or the add-in isn't loaded). Another family's section can still be typed in – Excel warns, and you can keep it.
+- **Grade override** is a dropdown too: 250, 300, 350, 400, 450.
+- **Section override withholds the deflection check**: RFEM's forces and deflections were found with RFEM's section, so when the override differs from it the deflection row shows **RE-RUN RFEM** (no utilisation, so it drops out of Max utilisation / Governs), the status reads **PASS – RE-RUN RFEM** (amber) instead of PASS, and a red note under the summary names RFEM's section and says to change it in RFEM and re-run. Strength checks still run with RFEM's forces as a quick what-if. A grade override alone doesn't withhold anything.
+- Template (**OAR - RFEM Steel Member Design.xlsx**, hidden helper columns Z:AA). Existing tabs keep the plain cells – copy a tab from the new template to get the dropdowns, the amber status and the note; on an existing tab an overridden section's deflection row shows "–" with "section overridden" in its CO · x cell.
+
 ## v0.9.5 – RFEM model name; restraints table sizes itself
 - **Import from RFEM** now records the name of the model it read (the active one). With several models open in RFEM it listed all of their names, so the tab's "RFEM model / imported" line showed the wrong model first. The members, forces and deflections always came from the active model – only the name was wrong. Re-run Import from RFEM to correct the line.
 - **The RFEM tab's restraints table sizes itself**: it shows the rows in use plus 2 empty ones and hides the rest of its 40 rows, so a beam with a few restraints takes a few rows. Type in a spare row and the next one appears; Subdivide, Show all rows and every edit re-fit it. At print / PDF (and Tidy for print) all its empty rows are hidden. Works on existing RFEM tabs too (template: sheet name OAR_FitRestraints = B49:J88). Note: when the table grows or shrinks by a row, Excel's undo list is cleared for that edit (Excel clears it whenever rows are hidden or shown).

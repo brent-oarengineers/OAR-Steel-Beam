@@ -129,14 +129,18 @@ ws.merge_cells("B10:D10"); c = ws["B10"]; c.value = f"={R('section')}"; c.font =
 ws.merge_cells("F10:G10"); c = ws["F10"]; c.value = '=IF(COUNT(I15:I26)=0,"–",MAX(I15:I26))'
 c.font = font(12, True, color=GREEN); c.number_format = "0%"; c.alignment = LEFT
 ws.merge_cells("I10:K10"); c = ws["I10"]
-c.value = f'=IF({ERR},"CHECK INPUTS",IF(COUNT(I15:I26)=0,"PENDING",IF(COUNTIF(J15:J26,"NG")>0,"FAIL","PASS")))'
+c.value = (f'=IF({ERR},"CHECK INPUTS",IF(COUNT(I15:I26)=0,"PENDING",IF(COUNTIF(J15:J26,"NG")>0,"FAIL",'
+           f'IF({R("overridden",0)}=1,"PASS – RE-RUN RFEM","PASS"))))')
 c.font = font(11, True, color=GREY); c.alignment = CEN
 for x in ws["I10:K10"][0]: x.border = BOX
+ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['$I$10="PASS – RE-RUN RFEM"'], fill=PatternFill(bgColor="FBF0DC"), font=Font(color=AMBER, bold=True)))
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['$I$10="PASS"'], fill=PatternFill(bgColor=CALC_FILL), font=Font(color=GREEN, bold=True)))
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['OR($I$10="FAIL",$I$10="CHECK INPUTS")'], fill=PatternFill(bgColor=FAIL_FILL), font=Font(color=RED, bold=True)))
 ws.row_dimensions[10].height = 20
 label("B11", f'=IF({ERR},MID($W$6,7,200),"Unit "&$E${U_ROW}&"  ·  L = "&TEXT({R("L",0)},"0.000")&" m  ·  Grade "&{R("grade")}&"  ·  "&{R("restraints",0)}&" restraint points")', 7, LEFT, GREY)
 label("F11", '=IF(COUNT(I15:I26)=0,"Governs: –","Governs: "&INDEX(D15:D26,MATCH(MAX(I15:I26),I15:I26,0)))', 7, LEFT, GREY)
+label("B12", f'=IF({R("overridden",0)}=1,"Section overridden ("&{R("rfemSection")}&" in RFEM): forces are RFEM\'s for its section and the deflection '
+             f'check is withheld – change the section in RFEM and re-run to confirm.","")', 7, LEFT, RED, i=True)
 
 # ---------------- checks table ----------------
 table_header(13, [("B13:C13", "Check"), ("D13", "Basis"), ("E13", "Actual"), ("F13", "Limit"),
@@ -168,9 +172,13 @@ for r, sym, basis, key, u in checks:
     c = calc(f"H{r}", f"={R(key + '.where')}"); c.font = font(7); c.alignment = Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
     calc(f"I{r}", NUMR(key + '.util'), "0%")
     ws.merge_cells(f"J{r}:K{r}")
-    c = ws[f"J{r}"]; c.value = f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),"–")'; c.font = font(9); c.alignment = CEN
+    c = ws[f"J{r}"]
+    c.value = (f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),IF({R("overridden",0)}=1,"RE-RUN RFEM","–"))' if key == "defl"
+               else f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),"–")')
+    c.font = font(9); c.alignment = CEN
     ws.row_dimensions[r].height = 14
 status_cf("J15:K26"); util_cf("I15:I26", "I15")
+ws.conditional_formatting.add("J26:K26", CellIsRule(operator="equal", formula=['"RE-RUN RFEM"'], font=Font(color=AMBER, bold=True)))
 note(27, "Forces are RFEM's (run the ULS combinations second-order with member divisions, so P-δ is included). "
          "kl from the factor box by critical flange.")
 
@@ -182,6 +190,30 @@ dv = DataValidation(type="list", formula1="=RFEM_UnitList", allow_blank=True)
 dv.error = "Pick a unit from the RFEM import (OAR > Import from RFEM)"; ws.add_data_validation(dv); dv.add(f"E{U_ROW}")
 label(f"B{SEC_OVR}", "Section override (blank = from RFEM)"); inp(f"E{SEC_OVR}")
 label(f"B{GR_OVR}", "Grade override (blank = from RFEM)"); inp(f"E{GR_OVR}")
+# section override dropdown: the sections of the RFEM section's family (UB, UC, WB, PFC, RHS, SHS) from
+# OAR.SECTIONLIST in hidden column Z, with every section in hidden column AA if the add-in isn't loaded.
+# Another family can still be typed in (warning only).
+import csv as _csv, os as _os
+_rows = [l for l in open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "src", "OAR.Steel.Core", "Data", "sections.csv"),
+                         encoding="utf-8") if l.strip() and not l.startswith("#")]
+_all = [r["Designation"] for r in _csv.DictReader(_rows)]
+label("Z5", "Sections (OAR.SECTIONLIST)", 7, LEFT, GREY, i=True)
+label("AA5", "All sections (fallback)", 7, LEFT, GREY, i=True)
+_fam = f'TRIM(LEFT($H${U_ROW},FIND(" ",$H${U_ROW}&" ")-1))'
+if not PREVIEW:
+    ws["Z6"] = ArrayFormula("Z6", f'=OAR.SECTIONLIST(IF(ISNUMBER(MATCH({_fam},{{"UB","UC","WB","PFC","RHS","SHS"}},0)),{_fam},""))')
+for i_, d_ in enumerate(_all):
+    ws[f"AA{6+i_}"] = d_
+_fb = f"$AA$6:$AA${5+len(_all)}"
+dv_sec = DataValidation(type="list", allow_blank=True, showErrorMessage=True, errorStyle="warning",
+                        formula1=f"IF(ISERROR($Z$6),{_fb},OFFSET($Z$6,0,0,MAX(1,COUNTA($Z$6:$Z$400)),1))",
+                        errorTitle="Section override", error="Not in the list for this section family – check the designation (e.g. 410UB59.7).")
+ws.add_data_validation(dv_sec); dv_sec.add(f"E{SEC_OVR}")
+dv_gr = DataValidation(type="list", formula1='"250,300,350,400,450"', allow_blank=True)
+ws.add_data_validation(dv_gr); dv_gr.add(f"E{GR_OVR}")
+for col, w in (("Z", 12), ("AA", 12)):
+    ws.column_dimensions[col].width = w
+    ws.column_dimensions[col].hidden = True
 label(f"B33", "RFEM members (in order)"); calc("E33", f"={R('members')}")
 UNIT_COL = lambda n: f'IFERROR(INDEX(RFEM_Units,MATCH($E${U_ROW},INDEX(RFEM_Units,0,1),0),{n}),"")'
 props = [(U_ROW, "RFEM section", f"={UNIT_COL(4)}", None), (SEC_OVR, "RFEM grade", f"={UNIT_COL(5)}", None),
