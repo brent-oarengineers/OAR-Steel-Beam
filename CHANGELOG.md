@@ -3,6 +3,10 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.3 – RFEM envelope: governing combination per segment
+- **View graphics, RFEM envelope**: each segment's φMb line is now the φMb of the combination with the highest share used in that segment, named on the label (e.g. "CO9 · φMb bot. = 254 kN·m · 99%"), and that combination's own moment diagram is drawn over the grey band in that segment (dark line). Before, the line was the lowest φMb of any combination while the band was the largest moment of any combination – different combinations with different αm – so the moment could appear to exceed the capacity when every check passed. The grey band can still pass a φMb line where another combination has more moment but a higher φMb (better αm); the dark curve is the one checked against that line.
+- **Hover readout** on an RFEM tab now also gives the segment check at the cursor on each flange: φMb and share used, and for the envelope the governing combination.
+
 ## v0.9.2 – Subdivide fills the restraints table; stepped φMb envelope
 - **OAR > Subdivide** (RFEM group) on an RFEM tab: asks for n equal segments, the top and bottom flange codes (default L / L) and what provides the restraint (default "Fly brace"), then **writes the rows into the restraints table** – e.g. 6 segments = 5 rows at L/6 – as a starting point you edit as usual. The end rows are kept; *Replace* (on by default) clears the other intermediate rows first, otherwise the new rows are only added where there isn't one already within 1 mm. The table is re-sorted by x.
 - This replaces v0.9.1's "Equally spaced restraints" row (row 47), which added restraints you couldn't see or edit in the table. It's gone from the template; tabs made from the v0.9.1 template still work (leave its n blank, or clear row 47).

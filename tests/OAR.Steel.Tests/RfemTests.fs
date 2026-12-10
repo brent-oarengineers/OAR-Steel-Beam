@@ -270,6 +270,14 @@ let tests =
                       | _ -> None)
               Expect.isTrue (verticals |> List.exists (fun x -> abs (x - scene.X0) < 1e-6)) "vertical at end 1"
               Expect.isTrue (verticals |> List.exists (fun x -> abs (x - scene.X1) < 1e-6)) "vertical at end 2"
+              // envelope: each segment's φMb is its governing combination's (named), drawn with that combination's own curve
+              let envScene = env.Draw all 1100.0 800.0
+              let envTexts = envScene.Prims |> List.choose (function PText(_, _, t, _, _, _, _) -> Some t | _ -> None)
+              Expect.isTrue (envTexts |> List.exists (fun t -> t.StartsWith "CO11 · φMb")) "governing combination named on its φMb line"
+              Expect.isTrue (envScene.Prims |> List.exists (function PPolyline(_, "#1F2B26", _) -> true | _ -> false)) "governing curve drawn"
+              let worst = r.Segments |> List.filter (fun c -> c.Flange = Bottom && c.X1 <= 13000.0 && 13000.0 <= c.X2) |> List.maxBy (fun c -> c.Utilisation)
+              Expect.stringContains (env.Readout 13000.0) (sprintf "bot.: %s · φMb" worst.Combo) "readout names the governing combination"
+              Expect.stringContains (case.Readout 13000.0) "bot.: φMb" "single combination: its own φMb"
           }
 
           test "Subdivide: table filled with n − 1 rows at L/n, ends kept, sorted, padded" {

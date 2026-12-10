@@ -9,7 +9,7 @@ open OAR.Steel
 [<Literal>]
 let Category = "OAR Steel"
 
-let private version = "0.9.2"
+let private version = "0.9.3"
 
 // ---------- conversion helpers ----------
 
