@@ -503,11 +503,11 @@ module private SheetPicture =
                 | _ -> 1, 11
             // the picture spans the columns inside the print area's outer ones (B:J on the OAR sheets)
             let band = ws.Range(ws.Cells.Item(top + 1, firstCol + 1), ws.Cells.Item(top + 1, lastCol - 1))
-            let width = band.Width
+            let width = Convert.ToDouble band.Width
             let height = width * scene.Height / scene.Width
             let shp =
                 ws.Shapes.AddPicture(file, Microsoft.Office.Core.MsoTriState.msoFalse, Microsoft.Office.Core.MsoTriState.msoTrue,
-                                     float32 band.Left, float32 band.Top, float32 width, float32 height)
+                                     float32 (Convert.ToDouble band.Left), float32 (Convert.ToDouble band.Top), float32 width, float32 height)
             shp.Name <- shapeName
             shp.AlternativeText <- encode item.Id v
             shp.Placement <- Microsoft.Office.Interop.Excel.XlPlacement.xlMove
