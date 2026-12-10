@@ -262,5 +262,33 @@ let tests =
               Expect.stringContains (case.Readout 11517.4) "My = " "readout"
               let env = src.Solve items.Head
               Expect.isNonEmpty (env.Draw all 1100.0 800.0).Prims "envelope picture"
+              // φMb lines joined into a stepped envelope: dashed red verticals at the unit ends and the steps
+              let verticals =
+                  scene.Prims
+                  |> List.choose (function
+                      | PLine(xa, ya, xb, yb, "#C0392B", _, true) when abs (xa - xb) < 1e-9 && abs (ya - yb) > 0.5 -> Some xa
+                      | _ -> None)
+              Expect.isTrue (verticals |> List.exists (fun x -> abs (x - scene.X0) < 1e-6)) "vertical at end 1"
+              Expect.isTrue (verticals |> List.exists (fun x -> abs (x - scene.X1) < 1e-6)) "vertical at end 2"
+          }
+
+          test "Subdivide: table filled with n − 1 rows at L/n, ends kept, sorted, padded" {
+              let row (x: float option) (cells: string list) = x, (cells @ List.replicate (9 - cells.Length) "" |> List.toArray)
+              let empty = List.init 38 (fun _ -> row None [])
+              let table =
+                  [ row (Some 0.0) [ "0"; "End 1"; "RFEM node (end 1)"; "F"; "F" ]
+                    row (Some 23035.0) [ "=IFERROR(ROUND(H33*1000,0),\"\")"; "End 2"; "RFEM node (end 2)"; "F"; "F" ] ]
+              let rows = table @ [ row (Some 9214.0) [ "9214"; ""; "Purlin"; "L"; "L" ] ] @ empty.Tail
+              let out = Inputs.subdivideTable 23035.0 6 "L" "L" "Fly brace" true rows
+              Expect.equal out.Length 40 "padded to the table"
+              let used = out |> List.filter (fun cs -> cs.[0] <> "")
+              Expect.equal (used |> List.map (fun cs -> cs.[0])) [ "0"; "3839"; "7678"; "11518"; "15357"; "19196"; "=IFERROR(ROUND(H33*1000,0),\"\")" ] "x in order, End 2 formula kept last"
+              Expect.equal used.[1] [| "3839"; "R1"; "Fly brace"; "L"; "L"; ""; ""; ""; "" |] "new row"
+              // keep existing rows: the purlin at 9214 stays, braces added around it, none duplicated
+              let kept = Inputs.subdivideTable 23035.0 5 "" "L" "Fly brace" false rows |> List.filter (fun cs -> cs.[0] <> "")
+              Expect.equal (kept |> List.map (fun cs -> cs.[0])) [ "0"; "4607"; "9214"; "13821"; "18428"; "=IFERROR(ROUND(H33*1000,0),\"\")" ] "purlin row kept at 2/5 L"
+              Expect.equal (kept |> List.find (fun cs -> cs.[0] = "9214")).[2] "Purlin" "existing row unchanged"
+              Expect.equal (kept |> List.find (fun cs -> cs.[0] = "4607")).[3] "" "top flange none"
+              Expect.throws (fun () -> Inputs.subdivideTable 23035.0 41 "L" "L" "" true rows |> ignore) "more rows than the table"
           } ]
 

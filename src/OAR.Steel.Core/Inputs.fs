@@ -322,6 +322,40 @@ module Inputs =
                           yield p ]
             (pts @ added) |> List.sortBy (fun p -> p.X)
 
+    /// OAR > Subdivide on an RFEM tab: the restraints table rewritten with n − 1 equally spaced rows, as a
+    /// starting point to edit. `rows`: the table's rows as (x mm from the cell's value, cell formulas B:J).
+    /// End rows (x = 0 or L, or Ref "End 1" / "End 2") are always kept; with `replace` every other row goes,
+    /// otherwise a new row is only added where no row is within 1 mm. Codes "" = none. Result sorted by x,
+    /// blank rows last, padded to the table's row count; fails if the rows don't fit.
+    let subdivideTable (length: float) (n: int) (top: string) (bottom: string) (providedBy: string) (replace: bool)
+                       (rows: (float option * string[]) list) : string[] list =
+        if n < 2 then failwith "n must be 2 or more"
+        let width = rows |> List.map (fun (_, cs) -> cs.Length) |> List.fold max 9
+        let blank (cs: string[]) = cs |> Array.forall (fun c -> String.IsNullOrWhiteSpace c)
+        let isEnd (x: float option, cs: string[]) =
+            let r = if cs.Length > 1 then cs.[1].Trim() else ""
+            r.Equals("End 1", StringComparison.OrdinalIgnoreCase)
+            || r.Equals("End 2", StringComparison.OrdinalIgnoreCase)
+            || (match x with
+                | Some v -> abs v < 1.0 || abs (v - length) < 1.0
+                | None -> false)
+        let kept = rows |> List.filter (fun (x, cs) -> not (blank cs) && (not replace || isEnd (x, cs)))
+        let added =
+            [ for i in 1 .. n - 1 do
+                  let x = Math.Round(length * float i / float n)
+                  if not (kept |> List.exists (fun (k, _) -> match k with Some v -> abs (v - x) <= 1.0 | None -> false)) then
+                      let cs = Array.create width ""
+                      cs.[0] <- x.ToString(Globalization.CultureInfo.InvariantCulture)
+                      cs.[1] <- sprintf "R%d" i
+                      cs.[2] <- providedBy
+                      cs.[3] <- top
+                      cs.[4] <- bottom
+                      yield Some x, cs ]
+        let all = (kept @ added) |> List.sortBy (fun (x, _) -> match x with Some v -> v | None -> Double.MaxValue)
+        if all.Length > rows.Length then
+            failwithf "%d restraint rows needed but the table has %d – use fewer segments, or untick Replace" all.Length rows.Length
+        (all |> List.map snd) @ List.init (rows.Length - all.Length) (fun _ -> Array.create width "")
+
     /// k factors, 2 to 4 rows x 2: kl (load down, load up) | kr (top, bottom) | [continuous Yes/No (top, bottom)] |
     /// [kl for a free (U) tip (load down, load up), default 2.0 / 1.0]
     let kFactors (grid: Cell[,]) : KFactors =
