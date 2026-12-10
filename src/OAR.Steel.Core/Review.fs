@@ -907,14 +907,29 @@ module RfemReview =
             let m = show (rangeAt combos (fun s -> s.My) x) 1e-6
             let n = if hasAxial combos then sprintf "      N = %s kN" (show (rangeAt combos (fun s -> s.N) x) 1e-3) else ""
             let dl = if defl.IsEmpty then "" else sprintf "      uz = %s mm" (fmt (interp defl x))
-            sprintf "x = %.3f m      Vz = %s kN      My = %s kN·m%s%s" (x / 1000.0) v m n dl
+            // the segment check at x on each flange: the one with the highest share used (for the envelope,
+            // over the combinations, named)
+            let ids = combos |> List.map (fun c -> c.Id) |> Set.ofList
+            let check (flange: Flange) (name: string) =
+                let here =
+                    d.Segments
+                    |> List.filter (fun c -> c.Flange = flange && ids.Contains c.Combo && c.X1 <= x + 1.0 && x - 1.0 <= c.X2)
+                if here.IsEmpty then
+                    ""
+                else
+                    let g = here |> List.maxBy (fun c -> c.Utilisation)
+                    let who = if item.IsEnvelope then g.Combo + " · " else ""
+                    sprintf "      %s: %sφMb %s · %.0f%%" name who (fmt (Units.toKNm g.MemberCap.PhiMb)) (100.0 * g.Utilisation)
+            let caps = if item.Service then "" else check Top "top" + check Bottom "bot."
+            sprintf "x = %.3f m      Vz = %s kN      My = %s kN·m%s%s%s" (x / 1000.0) v m n dl caps
 
     /// One diagram panel. `lines`: one polyline per combination (x mm, value), or for an envelope the lower
     /// and upper lines (filled between). `limits`: (from mm, to mm, signed value, text, short text) drawn as
     /// dashed red lines, labelled with the longer text where it fits.
     let private panel (add: Prim -> unit) (px: float -> float) (l: float) (width: float) (yt: float) (hp: float)
                       (title: string) (colour: string) (plotDown: bool) (envelope: bool)
-                      (lines: (float * float) list list) (limits: (float * float * float * string * string) list) =
+                      (lines: (float * float) list list) (limits: (float * float * float * string * string) list)
+                      (overlays: (float * float) list list) =
         add (PText(14.0, yt + 9.0, title, ink, 9.0, Left, true))
         let ya, yb = yt + 34.0, yt + hp - 20.0
         let values = (lines |> List.collect (List.map snd)) @ (limits |> List.map (fun (_, _, v, _, _) -> v))
@@ -941,6 +956,9 @@ module RfemReview =
                 if not p.IsEmpty then
                     add (PPolygon((fst p.Head, zero) :: p @ [ fst (List.last p), zero ], colour, 0.14, "", 0.0))
                     add (PPolyline(p, colour, 1.8))
+        // the governing combination's own diagram within each segment (envelope): the curve its φMb line is for
+        for ov in overlays do
+            if ov.Length >= 2 then add (PPolyline(toPx ov, "#1F2B26", 2.4))
         add (PLine(px 0.0, zero, px l, zero, beamColour, 1.0, false))
         // peak labels: the largest and the smallest value
         let all = lines |> List.concat
@@ -969,29 +987,33 @@ module RfemReview =
             Review.capacitySteps add px py (limits |> List.map (fun (a, b, v, _, _) -> a, b, v))
 
     /// φMb of each segment checked for these combinations, as moment-diagram lines: top flange on the
-    /// sagging side, bottom flange on the hogging side; neighbours with the same φMb joined
-    let private capacityLines (d: RfemGraphicsData) (ids: Set<string>) =
+    /// sagging side, bottom flange on the hogging side. For the envelope each segment shows the combination
+    /// with the highest share used (its φMb goes with its own moments, so line and diagram agree), named in
+    /// the label. Neighbours with the same combination and φMb are joined. Returns (from, to, signed φMb,
+    /// text, short text, governing combination).
+    let private capacityLines (d: RfemGraphicsData) (ids: Set<string>) (envelope: bool) =
         d.Segments
         |> List.filter (fun c -> ids.Contains c.Combo)
         |> List.groupBy (fun c -> c.Flange, System.Math.Round(c.X1, 3), System.Math.Round(c.X2, 3))
         |> List.map (fun ((flange, a, b), cs) ->
-            let cap = cs |> List.map (fun c -> Units.toKNm c.MemberCap.PhiMb) |> List.min
-            let used = cs |> List.map (fun c -> c.Utilisation) |> List.max
-            flange, a, b, cap, used)
-        |> List.sortBy (fun (f, a, _, _, _) -> (f = Bottom), a)
+            let g = cs |> List.maxBy (fun c -> c.Utilisation)
+            flange, a, b, Units.toKNm g.MemberCap.PhiMb, g.Utilisation, g.Combo)
+        |> List.sortBy (fun (f, a, _, _, _, _) -> (f = Bottom), a)
         |> List.fold
-            (fun acc (f, a, b, cap, used) ->
+            (fun acc (f, a, b, cap, used, co) ->
                 match acc with
-                | (f0, a0, b0, cap0, used0) :: rest when f0 = f && abs (b0 - a) < 1.0 && abs (cap0 - cap) < 0.0005 * cap ->
-                    (f, a0, b, min cap0 cap, max used0 used) :: rest
-                | _ -> (f, a, b, cap, used) :: acc)
+                | (f0, a0, b0, cap0, used0, co0) :: rest when f0 = f && abs (b0 - a) < 1.0 && abs (cap0 - cap) < 0.0005 * cap && (co0 = co || not envelope) ->
+                    (f, a0, b, min cap0 cap, max used0 used, co0) :: rest
+                | _ -> (f, a, b, cap, used, co) :: acc)
             []
         |> List.rev
-        |> List.map (fun (flange, a, b, cap, used) ->
+        |> List.map (fun (flange, a, b, cap, used, co) ->
             let top = (flange = Top)
+            let who = if envelope then co + " · " else ""
             a, b, (if top then cap else -cap),
-            sprintf "φMb %s = %s kN·m  ·  %.0f%%" (if top then "top" else "bot.") (fmt cap) (100.0 * used),
-            sprintf "φMb %s · %.0f%%" (fmt cap) (100.0 * used))
+            sprintf "%sφMb %s = %s kN·m  ·  %.0f%%" who (if top then "top" else "bot.") (fmt cap) (100.0 * used),
+            sprintf "%sφMb %s · %.0f%%" who (fmt cap) (100.0 * used),
+            co)
 
     /// The picture for one item at the given window size
     let scene (d: RfemGraphicsData) (item: ReviewItem) (view: ReviewView) (width: float) (height: float) : Scene =
@@ -1032,25 +1054,37 @@ module RfemReview =
             else
                 combos |> List.map (fun c -> c.Stations |> List.map (fun s -> s.X, k * f s))
         let ids = combos |> List.map (fun c -> c.Id) |> Set.ofList
-        let capacities = if view.Capacity && not item.Service then capacityLines d ids else []
+        let governing = if view.Capacity && not item.Service then capacityLines d ids item.IsEnvelope else []
+        let capacities = governing |> List.map (fun (a, b, v, t, st, _) -> a, b, v, t, st)
+        // envelope: each segment's governing combination's own moment diagram, over the band
+        let overlays =
+            if item.IsEnvelope then
+                [ for a, b, _, _, _, co in governing do
+                      match combos |> List.tryFind (fun c -> c.Id = co) with
+                      | Some c ->
+                          let inside = c.Stations |> List.filter (fun s -> s.X > a && s.X < b) |> List.map (fun s -> s.X, 1e-6 * s.My)
+                          yield ((a, 1e-6 * Rfem.valueAt (fun s -> s.My) c.Stations a) :: inside) @ [ b, 1e-6 * Rfem.valueAt (fun s -> s.My) c.Stations b ]
+                      | None -> () ]
+            else
+                []
         let panels =
             [ if hasAxial combos && view.Shear then
-                  yield "Axial force N (kN, tension +)", "#7B5EA7", false, series (fun s -> s.N) 1e-3, [], 0.8
-              if view.Shear then yield "Shear force Vz (kN)", "#5B7A8C", false, series (fun s -> s.Vz) 1e-3, [], 1.0
+                  yield "Axial force N (kN, tension +)", "#7B5EA7", false, series (fun s -> s.N) 1e-3, [], [], 0.8
+              if view.Shear then yield "Shear force Vz (kN)", "#5B7A8C", false, series (fun s -> s.Vz) 1e-3, [], [], 1.0
               if view.Moment then
                   let w = if capacities.IsEmpty then 1.0 else 1.8
-                  yield "Bending moment My (kN·m, sagging plotted down)", "#465A52", true, series (fun s -> s.My) 1e-6, capacities, w
+                  yield "Bending moment My (kN·m, sagging plotted down)", "#465A52", true, series (fun s -> s.My) 1e-6, capacities, overlays, w
               if view.Deflection && not defl.IsEmpty then
-                  yield "Deflection uz (mm, relative to the unit ends, plotted downward)", "#8A6D3B", true, [ defl ], [], 1.0 ]
+                  yield "Deflection uz (mm, relative to the unit ends, plotted downward)", "#8A6D3B", true, [ defl ], [], [], 1.0 ]
         if combos.IsEmpty then
             add (PText((x0 + x1) / 2.0, y + 30.0, "No RFEM results for this combination on this unit", red, 9.5, Centre, false))
         elif not panels.IsEmpty then
-            let weights = panels |> List.map (fun (_, _, _, _, _, w) -> w)
+            let weights = panels |> List.map (fun (_, _, _, _, _, _, w) -> w)
             let unit = max 70.0 ((height - 10.0 - y) / List.sum weights)
             let tops = weights |> List.scan (fun acc w -> acc + w * unit) y
             panels
-            |> List.iteri (fun k (title, colour, down, lines, limits, w) ->
-                panel add px l width tops.[k] (w * unit) title colour down item.IsEnvelope lines limits)
+            |> List.iteri (fun k (title, colour, down, lines, limits, overlays, w) ->
+                panel add px l width tops.[k] (w * unit) title colour down item.IsEnvelope lines limits overlays)
             y <- List.last tops
         let result: Scene =
             { Width = width
