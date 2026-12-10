@@ -129,14 +129,18 @@ ws.merge_cells("B10:D10"); c = ws["B10"]; c.value = f"={R('section')}"; c.font =
 ws.merge_cells("F10:G10"); c = ws["F10"]; c.value = '=IF(COUNT(I15:I26)=0,"–",MAX(I15:I26))'
 c.font = font(12, True, color=GREEN); c.number_format = "0%"; c.alignment = LEFT
 ws.merge_cells("I10:K10"); c = ws["I10"]
-c.value = f'=IF({ERR},"CHECK INPUTS",IF(COUNT(I15:I26)=0,"PENDING",IF(COUNTIF(J15:J26,"NG")>0,"FAIL","PASS")))'
+c.value = (f'=IF({ERR},"CHECK INPUTS",IF(COUNT(I15:I26)=0,"PENDING",IF(COUNTIF(J15:J26,"NG")>0,"FAIL",'
+           f'IF({R("overridden",0)}=1,"PASS – RE-RUN RFEM","PASS"))))')
 c.font = font(11, True, color=GREY); c.alignment = CEN
 for x in ws["I10:K10"][0]: x.border = BOX
+ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['$I$10="PASS – RE-RUN RFEM"'], fill=PatternFill(bgColor="FBF0DC"), font=Font(color=AMBER, bold=True)))
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['$I$10="PASS"'], fill=PatternFill(bgColor=CALC_FILL), font=Font(color=GREEN, bold=True)))
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['OR($I$10="FAIL",$I$10="CHECK INPUTS")'], fill=PatternFill(bgColor=FAIL_FILL), font=Font(color=RED, bold=True)))
 ws.row_dimensions[10].height = 20
 label("B11", f'=IF({ERR},MID($W$6,7,200),"Unit "&$E${U_ROW}&"  ·  L = "&TEXT({R("L",0)},"0.000")&" m  ·  Grade "&{R("grade")}&"  ·  "&{R("restraints",0)}&" restraint points")', 7, LEFT, GREY)
 label("F11", '=IF(COUNT(I15:I26)=0,"Governs: –","Governs: "&INDEX(D15:D26,MATCH(MAX(I15:I26),I15:I26,0)))', 7, LEFT, GREY)
+label("B12", f'=IF({R("overridden",0)}=1,"Section overridden ("&{R("rfemSection")}&" in RFEM): forces are RFEM\'s for its section and the deflection '
+             f'check is withheld – change the section in RFEM and re-run to confirm.","")', 7, LEFT, RED, i=True)
 
 # ---------------- checks table ----------------
 table_header(13, [("B13:C13", "Check"), ("D13", "Basis"), ("E13", "Actual"), ("F13", "Limit"),
@@ -168,9 +172,13 @@ for r, sym, basis, key, u in checks:
     c = calc(f"H{r}", f"={R(key + '.where')}"); c.font = font(7); c.alignment = Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
     calc(f"I{r}", NUMR(key + '.util'), "0%")
     ws.merge_cells(f"J{r}:K{r}")
-    c = ws[f"J{r}"]; c.value = f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),"–")'; c.font = font(9); c.alignment = CEN
+    c = ws[f"J{r}"]
+    c.value = (f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),IF({R("overridden",0)}=1,"RE-RUN RFEM","–"))' if key == "defl"
+               else f'=IF(ISNUMBER(I{r}),IF(I{r}<=1,"OK","NG"),"–")')
+    c.font = font(9); c.alignment = CEN
     ws.row_dimensions[r].height = 14
 status_cf("J15:K26"); util_cf("I15:I26", "I15")
+ws.conditional_formatting.add("J26:K26", CellIsRule(operator="equal", formula=['"RE-RUN RFEM"'], font=Font(color=AMBER, bold=True)))
 note(27, "Forces are RFEM's (run the ULS combinations second-order with member divisions, so P-δ is included). "
          "kl from the factor box by critical flange.")
 
