@@ -3,6 +3,10 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.5 – RFEM model name; restraints table sizes itself
+- **Import from RFEM** now records the name of the model it read (the active one). With several models open in RFEM it listed all of their names, so the tab's "RFEM model / imported" line showed the wrong model first. The members, forces and deflections always came from the active model – only the name was wrong. Re-run Import from RFEM to correct the line.
+- **The RFEM tab's restraints table sizes itself**: it shows the rows in use plus 2 empty ones and hides the rest of its 40 rows, so a beam with a few restraints takes a few rows. Type in a spare row and the next one appears; Subdivide, Show all rows and every edit re-fit it. At print / PDF (and Tidy for print) all its empty rows are hidden. Works on existing RFEM tabs too (template: sheet name OAR_FitRestraints = B49:J88). Note: when the table grows or shrinks by a row, Excel's undo list is cleared for that edit (Excel clears it whenever rows are hidden or shown).
+
 ## v0.9.4 – Graphics on the sheet
 - **View graphics > Place on sheet**: puts the picture showing in the window (the case picked and the ticked parts – e.g. restraints and moment capacity) on the sheet, below the calcs on its own page, and adds it to the print area, so the calcs and the graphics print or export to PDF together. Works on beam sheets and RFEM tabs.
 - The picture is **redrawn from the sheet at every print / PDF and at OAR > Tidy for print**, so what prints is current; a small caption above it says when it was last redrawn. It isn't redrawn on every edit (that would clear Excel's undo). Click Place on sheet again to change the case or the parts shown; delete the picture to drop it (the print area then still includes its rows – reset it if needed).

@@ -292,6 +292,8 @@ for i in range(NSEG):
 ws.conditional_formatting.add(f"B{SEG}:J{SEG+NSEG-1}", FormulaRule(formula=[f'$B{SEG}<>""'], fill=PatternFill(bgColor=CALC_FILL), border=BOX))
 util_cf(f"J{SEG}:J{SEG+NSEG-1}", f"J{SEG}")
 ws.defined_names["OAR_FlexSegments"] = DefinedName("OAR_FlexSegments", localSheetId=0, attr_text=f"'B1'!$B${SEG}:$B${SEG+NSEG-1}")
+# the restraints table shows its rows in use plus 2 spare (OAR Steel add-in, v0.9.5+); all empty rows hidden at print
+ws.defined_names["OAR_FitRestraints"] = DefinedName("OAR_FitRestraints", localSheetId=0, attr_text=f"'B1'!$B${R_FIRST}:$J${R_LAST}")
 r = SEG + NSEG
 note(r, "* αm or kl overridden in the restraints table.  Rows without a segment are hidden when printed."); r += 2
 
