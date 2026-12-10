@@ -182,6 +182,30 @@ dv = DataValidation(type="list", formula1="=RFEM_UnitList", allow_blank=True)
 dv.error = "Pick a unit from the RFEM import (OAR > Import from RFEM)"; ws.add_data_validation(dv); dv.add(f"E{U_ROW}")
 label(f"B{SEC_OVR}", "Section override (blank = from RFEM)"); inp(f"E{SEC_OVR}")
 label(f"B{GR_OVR}", "Grade override (blank = from RFEM)"); inp(f"E{GR_OVR}")
+# section override dropdown: the sections of the RFEM section's family (UB, UC, WB, PFC, RHS, SHS) from
+# OAR.SECTIONLIST in hidden column Z, with every section in hidden column AA if the add-in isn't loaded.
+# Another family can still be typed in (warning only).
+import csv as _csv, os as _os
+_rows = [l for l in open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "src", "OAR.Steel.Core", "Data", "sections.csv"),
+                         encoding="utf-8") if l.strip() and not l.startswith("#")]
+_all = [r["Designation"] for r in _csv.DictReader(_rows)]
+label("Z5", "Sections (OAR.SECTIONLIST)", 7, LEFT, GREY, i=True)
+label("AA5", "All sections (fallback)", 7, LEFT, GREY, i=True)
+_fam = f'TRIM(LEFT($H${U_ROW},FIND(" ",$H${U_ROW}&" ")-1))'
+if not PREVIEW:
+    ws["Z6"] = ArrayFormula("Z6", f'=OAR.SECTIONLIST(IF(ISNUMBER(MATCH({_fam},{{"UB","UC","WB","PFC","RHS","SHS"}},0)),{_fam},""))')
+for i_, d_ in enumerate(_all):
+    ws[f"AA{6+i_}"] = d_
+_fb = f"$AA$6:$AA${5+len(_all)}"
+dv_sec = DataValidation(type="list", allow_blank=True, showErrorMessage=True, errorStyle="warning",
+                        formula1=f"IF(ISERROR($Z$6),{_fb},OFFSET($Z$6,0,0,MAX(1,COUNTA($Z$6:$Z$400)),1))",
+                        errorTitle="Section override", error="Not in the list for this section family – check the designation (e.g. 410UB59.7).")
+ws.add_data_validation(dv_sec); dv_sec.add(f"E{SEC_OVR}")
+dv_gr = DataValidation(type="list", formula1='"250,300,350,400,450"', allow_blank=True)
+ws.add_data_validation(dv_gr); dv_gr.add(f"E{GR_OVR}")
+for col, w in (("Z", 12), ("AA", 12)):
+    ws.column_dimensions[col].width = w
+    ws.column_dimensions[col].hidden = True
 label(f"B33", "RFEM members (in order)"); calc("E33", f"={R('members')}")
 UNIT_COL = lambda n: f'IFERROR(INDEX(RFEM_Units,MATCH($E${U_ROW},INDEX(RFEM_Units,0,1),0),{n}),"")'
 props = [(U_ROW, "RFEM section", f"={UNIT_COL(4)}", None), (SEC_OVR, "RFEM grade", f"={UNIT_COL(5)}", None),
