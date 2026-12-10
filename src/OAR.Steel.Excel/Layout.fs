@@ -250,6 +250,46 @@ module Layout =
         with e ->
             status a ("View graphics failed: " + e.Message)
 
+    /// OAR > Subdivide: fill the active RFEM tab's restraints table (B49:J88) with n − 1 equally spaced
+    /// restraints, as a starting point to edit. The unit length comes from the tab (H33, m).
+    let subdivideRestraints () =
+        let a = app ()
+        match a.ActiveSheet with
+        | :? Worksheet as ws when ReviewWindow.isRfemSheet ws ->
+            let length =
+                match ws.Range("H33", Type.Missing).Value2 with
+                | :? float as v when v > 0.0 -> v * 1000.0
+                | _ -> nan
+            if Double.IsNaN length then
+                System.Windows.Forms.MessageBox.Show("Pick the design unit (E30) first – the length comes from the RFEM import.", "OAR Steel – Subdivide") |> ignore
+            else
+                match SubdivideDialog.ask length with
+                | None -> ()
+                | Some c ->
+                    try
+                        let rng = ws.Range("B49:J88", Type.Missing)
+                        let formulas = rng.Formula :?> obj[,]
+                        let values = rng.Value2 :?> obj[,]
+                        let r0, c0 = formulas.GetLowerBound 0, formulas.GetLowerBound 1
+                        let nRows, nCols = formulas.GetLength 0, formulas.GetLength 1
+                        let rows =
+                            [ for i in 0 .. nRows - 1 do
+                                  let x =
+                                      match values.[values.GetLowerBound 0 + i, values.GetLowerBound 1] with
+                                      | :? float as v -> Some v
+                                      | _ -> None
+                                  let cs = Array.init nCols (fun j -> match formulas.[r0 + i, c0 + j] with null -> "" | o -> string o)
+                                  yield x, cs ]
+                        let table = OAR.Steel.Inputs.subdivideTable length c.N c.Top c.Bottom c.ProvidedBy c.Replace rows
+                        let out = Array2D.init nRows nCols (fun i j -> box table.[i].[j])
+                        rng.Formula <- box out
+                        status a (sprintf "Subdivide – %d equal segments: %d restraints at %.0f mm centres added to the table" c.N (c.N - 1) (length / float c.N))
+                    with e ->
+                        let why = if ws.ProtectContents then "the sheet is protected – unprotect it first" else e.Message
+                        status a ("Subdivide failed: " + why)
+                        System.Windows.Forms.MessageBox.Show("Subdivide failed:\n\n" + why, "OAR Steel") |> ignore
+        | _ -> status a "Subdivide: the active sheet is not an OAR RFEM steel member tab"
+
     /// OAR > Import from RFEM: read the active RFEM 6 model into this workbook's RFEM Data sheet
     let importRfem () =
         let a = app ()
@@ -336,6 +376,8 @@ type Ribbon() =
         <group id="oarRfemGroup" label="RFEM">
           <button id="oarImportRfem" label="Import from RFEM" onAction="OnImportRfem"
                   screentip="Read the active RFEM 6 model into this workbook: members, member sets, ULS / SLS combinations, member forces and deflections. RFEM must be open with its WebService server running. Re-run after any change in RFEM; the restraints on the RFEM tabs are kept." />
+          <button id="oarSubdivide" label="Subdivide" onAction="OnSubdivide"
+                  screentip="Fill this RFEM tab's restraints table with equally spaced restraints (e.g. 6 segments = 5 fly braces at L/6), as a starting point to edit. End rows are kept." />
         </group>
       </tab>
     </tabs>
@@ -347,3 +389,4 @@ type Ribbon() =
     member _.OnClear(_control: IRibbonControl) = Layout.clearActiveSheetInputs ()
     member _.OnReview(_control: IRibbonControl) = Layout.reviewActiveSheet ()
     member _.OnImportRfem(_control: IRibbonControl) = Layout.importRfem ()
+    member _.OnSubdivide(_control: IRibbonControl) = Layout.subdivideRestraints ()

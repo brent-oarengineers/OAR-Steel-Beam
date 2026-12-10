@@ -3,6 +3,11 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.2 – Subdivide fills the restraints table; stepped φMb envelope
+- **OAR > Subdivide** (RFEM group) on an RFEM tab: asks for n equal segments, the top and bottom flange codes (default L / L) and what provides the restraint (default "Fly brace"), then **writes the rows into the restraints table** – e.g. 6 segments = 5 rows at L/6 – as a starting point you edit as usual. The end rows are kept; *Replace* (on by default) clears the other intermediate rows first, otherwise the new rows are only added where there isn't one already within 1 mm. The table is re-sorted by x.
+- This replaces v0.9.1's "Equally spaced restraints" row (row 47), which added restraints you couldn't see or edit in the table. It's gone from the template; tabs made from the v0.9.1 template still work (leave its n blank, or clear row 47).
+- **φMb lines joined into a stepped envelope**: on the moment diagram (RFEM tabs and beam sheets), each flange's φMb lines are now joined with dashed red verticals – up from the zero line at the start, at each change between segments, and back down at the end.
+
 ## v0.9.1 – RFEM graphics, equally spaced restraints
 - **View graphics on an RFEM member tab**: OAR > View graphics now works on the RFEM tabs as well as the steel beam sheets. It lists the ULS envelope, every ULS combination and every SLS combination (with their RFEM names), and draws for the one picked:
   - the member with its end nodes and length, and the **flange restraints strip** (codes, and the segment lengths between each flange's restraints – the same strip as the beam sheet, including the equally spaced restraints below);

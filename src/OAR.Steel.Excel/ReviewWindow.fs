@@ -670,6 +670,9 @@ module ReviewWindow =
 
     /// Called by the add-in when another sheet (or workbook) is brought forward: an open window switches
     /// to that tab if it is a steel beam sheet, and otherwise keeps showing the beam it had
+    /// An RFEM steel member tab (OAR.RFEMRESULTS in W6)
+    let isRfemSheet (ws: Microsoft.Office.Interop.Excel.Worksheet) = SheetInputs.isRfemSheet ws
+
     let sheetActivated (sh: obj) =
         match sh with
         | :? Microsoft.Office.Interop.Excel.Worksheet as ws when (openForm ()).IsSome && (SheetInputs.isBeamSheet ws || SheetInputs.isRfemSheet ws) ->

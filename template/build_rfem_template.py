@@ -105,10 +105,9 @@ label("L1", '=IFERROR("calculated with "&OAR.VERSION(),"OAR Steel add-in not loa
 # ---------------- helper area (hidden, not printed): OAR.RFEMRESULTS spill ----------------
 U_ROW = 30; SEC_OVR = 31; GR_OVR = 32
 R_FIRST, R_LAST = 49, 88           # restraint rows
-EQ = 47                            # equally spaced restraints: n in E, top code in G, bottom code in I
 FB = R_LAST + 4                    # factor box header row
 ARGS = (f"$E${U_ROW},$E${SEC_OVR},$E${GR_OVR},RFEM_Units,RFEM_Forces,RFEM_Defl,"
-        f"$B${R_FIRST}:$J${R_LAST},$E${FB+1}:$F${FB+4},$E$37,$E$38,$E$39,$E$40,$E$41,$E${EQ}:$I${EQ}")
+        f"$B${R_FIRST}:$J${R_LAST},$E${FB+1}:$F${FB+4},$E$37,$E$38,$E$39,$E$40,$E$41")
 RES = "W6"
 for col, w in (("W", 14), ("X", 30), ("Y", 10)): ws.column_dimensions[col].width = w
 label("W5", "OAR.RFEMRESULTS (not printed)", 7, LEFT, GREY, i=True)
@@ -217,13 +216,7 @@ heading(44, "Lateral Restraints (AS 4100 Cl. 5.4)")
 note(45, "Restraint type at each cross-section, per flange: F, P, L, U or C (– = none). x in mm from unit end 1 "
          "(start of the member set). C = continuously restrained to the next row on that flange.")
 note(46, "Unit ends are the RFEM end nodes, defaulted F / F – change them to suit (U at a free cantilever tip). kt from the restraints; "
-         "kl and kr from the factor box. Equal segments: e.g. 6 = 5 fly braces at L/6; a table row at the same x takes its place.")
-ws.merge_cells(f"B{EQ}:D{EQ}"); label(f"B{EQ}", "Equally spaced restraints  ·  n equal segments", 9, LEFT, GREEN, b=True)
-inp(f"E{EQ}", None, "0")
-label(f"F{EQ}", "top", 9, RIGHT, GREY); inp(f"G{EQ}", "L"); dvc_eq = DataValidation(type="list", formula1='"F,P,L,C,–"', allow_blank=True)
-label(f"H{EQ}", "bottom", 9, RIGHT, GREY); inp(f"I{EQ}", "L"); ws.add_data_validation(dvc_eq); dvc_eq.add(f"G{EQ}"); dvc_eq.add(f"I{EQ}")
-label(f"J{EQ}", "n − 1 at L/n", 7, LEFT, GREY, i=True)
-ws.row_dimensions[EQ].height = 16
+         "kl and kr from the factor box. OAR > Subdivide fills the table with equally spaced restraints (e.g. 6 segments = 5 fly braces).")
 table_header(48, [(f"{c}48", t) for c, t in zip("BCDEFGHIJ", ["x (mm)", "Ref", "Restraint provided by", "Top flange",
                   "Bottom fl.", "αm top →", "αm bot. →", "kl top →", "kl bot. →"])], boxed=True)
 dvc = DataValidation(type="list", formula1='"F,P,L,U,C,–"', allow_blank=True); ws.add_data_validation(dvc)

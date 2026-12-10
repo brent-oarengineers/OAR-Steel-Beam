@@ -367,6 +367,30 @@ module Review =
                     | _ -> ()
         110.0
 
+    /// Vertical dashed red lines joining each flange's φMb lines (a, b, signed value): up from the zero line
+    /// at the start of the first, between neighbouring segments, and back down to zero after the last (or on
+    /// either side of a gap with no check), so each flange's capacity reads as one stepped envelope
+    let capacitySteps (add: Prim -> unit) (px: float -> float) (py: float -> float) (lines: (float * float * float) list) =
+        let zero = py 0.0
+        let startOf (a, _, _) = a
+        let endOf (_, b, _) = b
+        let valueOf (_, _, v) = v
+        for upper in [ true; false ] do
+            let arr =
+                lines
+                |> List.filter (fun l -> valueOf l <> 0.0 && (valueOf l > 0.0) = upper)
+                |> List.sortBy startOf
+                |> List.toArray
+            for i in 0 .. arr.Length - 1 do
+                let a, b, v = arr.[i]
+                let from =
+                    if i > 0 && abs (endOf arr.[i - 1] - a) < 1.0 then py (valueOf arr.[i - 1]) else zero
+                if abs (from - py v) > 0.5 then
+                    add (PLine(px a, from, px a, py v, red, 1.2, true))
+                let joinedAfter = i < arr.Length - 1 && abs (b - startOf arr.[i + 1]) < 1.0
+                if not joinedAfter then
+                    add (PLine(px b, py v, px b, zero, red, 1.2, true))
+
     /// The picture for one item at the given window size
     let scene (data: ReviewData) (sol: ReviewSolution) (view: ReviewView) (width: float) (height: float) : Scene =
         let beam = data.Beam
@@ -713,6 +737,8 @@ module Review =
                     match options |> List.tryFind (fun (_, _, _, left, right) -> free left right) with
                     | Some(t, x, align, _, _) -> add (PText(x, ty, t, red, 8.5, align, false))
                     | None -> ()
+                if kind = 1 then
+                    capacitySteps add px py (capacities |> List.map (fun (a, b, v, _) -> a, b, v))
                 if vmax - vmin < 1e-9 then add (PText((x0 + x1) / 2.0, zero - 10.0, "zero", muted, 8.5, Centre, false)))
 
         { Width = width
@@ -939,6 +965,8 @@ module RfemReview =
             match [ text; short ] |> List.tryFind (fun t -> textWidth 8.0 t <= room) with
             | Some t -> add (PText((px a + px b) / 2.0, (if y < zero then y - 8.0 else y + 8.0), t, red, 8.0, Centre, false))
             | None -> ()
+        if not flat then
+            Review.capacitySteps add px py (limits |> List.map (fun (a, b, v, _, _) -> a, b, v))
 
     /// φMb of each segment checked for these combinations, as moment-diagram lines: top flange on the
     /// sagging side, bottom flange on the hogging side; neighbours with the same φMb joined
