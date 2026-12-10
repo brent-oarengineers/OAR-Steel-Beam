@@ -40,12 +40,72 @@ module Layout =
         | null -> true
         | _ -> false
 
-    /// Hide the empty rows of every flex block on the sheet
+    // ---------- fitted tables: show the rows in use plus a couple of spare ones ----------
+
+    /// Tables that size themselves to their rows in use: sheet names OAR_Fit* (the RFEM tab's restraints
+    /// table, B49:J88), or B49:J88 on an RFEM tab made before the name was added
+    let private fitRanges (ws: Worksheet) : Range list =
+        let named =
+            [ for o in (ws.Names :> Collections.IEnumerable) do
+                  let n = o :?> Name
+                  let s = n.Name
+                  let shortName = (let i = s.LastIndexOf '!' in if i >= 0 then s.Substring(i + 1) else s)
+                  if shortName.StartsWith("OAR_Fit", StringComparison.OrdinalIgnoreCase) then
+                      match (try Some n.RefersToRange with _ -> None) with
+                      | Some r when not (isNull r) -> yield r
+                      | _ -> () ]
+        if not named.IsEmpty then named
+        elif ReviewWindow.isRfemSheet ws then [ ws.Range("B49:J88", Type.Missing) ]
+        else []
+
+    /// Show the rows of a fitted table down to its last row in use plus `spare` empty ones (at least
+    /// `minimum` rows), hide the rest. Only touches the sheet when a row has to change, because setting
+    /// Hidden clears Excel's undo list (this runs on every edit).
+    let private fitBlock (ws: Worksheet) (spare: int) (minimum: int) (rng: Range) =
+        let n = rng.Rows.Count
+        let used =
+            match rng.Value2 with
+            | :? (obj[,]) as v ->
+                let r0, c0 = v.GetLowerBound 0, v.GetLowerBound 1
+                let blank (o: obj) =
+                    match o with
+                    | null -> true
+                    | :? string as t -> t.Trim() = ""
+                    | _ -> false
+                [ for i in 0 .. n - 1 do
+                      if not (Seq.forall (fun j -> blank v.[r0 + i, c0 + j]) [ 0 .. v.GetLength 1 - 1 ]) then yield i + 1 ]
+                |> List.fold max 0
+            | null -> 0
+            | _ -> 1
+        let keep = min n (max (used + spare) minimum)
+        let row (i: int) = (rng.Rows.Item(i, Type.Missing) :?> Range).EntireRow
+        let hidden (i: int) =
+            match (row i).Hidden with
+            | :? bool as h -> h
+            | _ -> false
+        if [ 1 .. n ] |> List.exists (fun i -> hidden i <> (i > keep)) then
+            if keep >= 1 then ws.Range(rng.Rows.Item(1, Type.Missing), rng.Rows.Item(keep, Type.Missing)).EntireRow.Hidden <- box false
+            if keep < n then ws.Range(rng.Rows.Item(keep + 1, Type.Missing), rng.Rows.Item(n, Type.Missing)).EntireRow.Hidden <- box true
+
+    /// Size the sheet's fitted tables for working on: rows in use plus 2 spare
+    let fitSheet (ws: Worksheet) =
+        for rng in fitRanges ws do
+            try
+                fitBlock ws 2 4 rng
+            with _ ->
+                ()
+
+    /// Hide the empty rows of every flex block on the sheet, and the empty rows of fitted tables
     let tidySheet (ws: Worksheet) =
         for rng in flexRanges ws do
             for o in (rng.Cells :> Collections.IEnumerable) do
                 let c = o :?> Range
                 if isBlank c then c.EntireRow.Hidden <- box true
+        for rng in fitRanges ws do
+            try
+                fitBlock ws 0 0 rng
+            with _ ->
+                ()
 
     /// Unhide flex rows on the sheet (only touches the sheet if something is hidden)
     let restoreSheet (ws: Worksheet) =
@@ -65,6 +125,8 @@ module Layout =
                 if anyHidden then rng.EntireRow.Hidden <- box false
             with _ ->
                 ()
+        // fitted tables go back to rows in use plus spares (not all 40)
+        fitSheet ws
 
     /// Hidden rows in the sheet's used range
     let hiddenRowCount (ws: Worksheet) =
@@ -339,7 +401,13 @@ module Layout =
             a.add_WorkbookBeforePrint(AppEvents_WorkbookBeforePrintEventHandler(fun wb _cancel -> onBeforePrint wb))
             a.add_SheetChange(AppEvents_SheetChangeEventHandler(fun sh _target -> onSheetChange sh))
             // an open View graphics window follows the beam tab in front
-            a.add_SheetActivate(AppEvents_SheetActivateEventHandler(fun sh -> safely (fun () -> ReviewWindow.sheetActivated sh)))
+            a.add_SheetActivate(
+                AppEvents_SheetActivateEventHandler(fun sh ->
+                    safely (fun () -> ReviewWindow.sheetActivated sh)
+                    match sh with
+                    | :? Worksheet as ws -> safely (fun () -> fitSheet ws)
+                    | _ -> ())
+            )
             a.add_WorkbookActivate(
                 AppEvents_WorkbookActivateEventHandler(fun wb -> safely (fun () -> ReviewWindow.sheetActivated wb.ActiveSheet))
             )
