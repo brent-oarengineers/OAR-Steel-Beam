@@ -63,12 +63,27 @@ module RfemLink =
             with e ->
                 close app
                 failwithf "could not reach RFEM at %s – is RFEM 6 open, with its WebService server running (Options > Program Options > Web Services)? (%s)" address e.Message
+        // the active model's name: get_model_list gives every open model, so find the one whose address
+        // (get_model i) is the active model's (it used to list them all)
         let modelName =
+            let same (a: string) (b: string) =
+                let n (u: string) = (if isNull u then "" else u).Trim().TrimEnd('/').ToLowerInvariant()
+                n a = n b
             try
                 match app.get_model_list () with
                 | null
                 | [||] -> modelUrl
-                | names -> String.Join(", ", names)
+                | [| only |] -> only
+                | names ->
+                    names
+                    |> Array.indexed
+                    |> Array.tryFind (fun (i, _) ->
+                        try
+                            same (app.get_model i) modelUrl
+                        with _ ->
+                            false)
+                    |> Option.map snd
+                    |> Option.defaultValue modelUrl
             with _ ->
                 modelUrl
         close app
