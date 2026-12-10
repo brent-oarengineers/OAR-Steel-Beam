@@ -3,6 +3,10 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.4 – Graphics on the sheet
+- **View graphics > Place on sheet**: puts the picture showing in the window (the case picked and the ticked parts – e.g. restraints and moment capacity) on the sheet, below the calcs on its own page, and adds it to the print area, so the calcs and the graphics print or export to PDF together. Works on beam sheets and RFEM tabs.
+- The picture is **redrawn from the sheet at every print / PDF and at OAR > Tidy for print**, so what prints is current; a small caption above it says when it was last redrawn. It isn't redrawn on every edit (that would clear Excel's undo). Click Place on sheet again to change the case or the parts shown; delete the picture to drop it (the print area then still includes its rows – reset it if needed).
+
 ## v0.9.3 – RFEM envelope: governing combination per segment
 - **View graphics, RFEM envelope**: each segment's φMb line is now the φMb of the combination with the highest share used in that segment, named on the label (e.g. "CO9 · φMb bot. = 254 kN·m · 99%"), and that combination's own moment diagram is drawn over the grey band in that segment (dark line). Before, the line was the lowest φMb of any combination while the band was the largest moment of any combination – different combinations with different αm – so the moment could appear to exceed the capacity when every check passed. The grey band can still pass a φMb line where another combination has more moment but a higher φMb (better αm); the dark curve is the one checked against that line.
 - **Hover readout** on an RFEM tab now also gives the segment check at the cursor on each flange: φMb and share used, and for the envelope the governing combination.

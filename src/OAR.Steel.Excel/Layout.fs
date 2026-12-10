@@ -135,8 +135,9 @@ module Layout =
     let tidyActiveSheet () =
         onActiveWorksheet "Tidy for print" (fun ws ->
             let before = hiddenRowCount ws
+            let pictures = ReviewWindow.refreshPictures [ ws ]
             tidySheet ws
-            sprintf "Tidy for print – %d unused rows hidden" (hiddenRowCount ws - before))
+            sprintf "Tidy for print – %d unused rows hidden%s" (hiddenRowCount ws - before) (if pictures > 0 then ", graphics redrawn" else ""))
 
     let restoreActiveSheet () =
         onActiveWorksheet "Show all rows" (fun ws ->
@@ -320,6 +321,7 @@ module Layout =
     // Excel has no AfterPrint event: a macro queued from BeforePrint runs once Excel is idle again,
     // i.e. after the print / PDF export has finished, so the hidden rows never outlive the printout.
     let private onBeforePrint (wb: Workbook) =
+        safely (fun () -> ReviewWindow.refreshPictures (worksheets wb) |> ignore)
         safely (fun () -> tidyWorkbook wb)
         safely (fun () -> ExcelAsyncUtil.QueueAsMacro(ExcelAction(fun () -> restoreWorkbook wb)))
 
