@@ -3,6 +3,19 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
+## v0.9.1 – RFEM graphics, equally spaced restraints
+- **View graphics on an RFEM member tab**: OAR > View graphics now works on the RFEM tabs as well as the steel beam sheets. It lists the ULS envelope, every ULS combination and every SLS combination (with their RFEM names), and draws for the one picked:
+  - the member with its end nodes and length, and the **flange restraints strip** (codes, and the segment lengths between each flange's restraints – the same strip as the beam sheet, including the equally spaced restraints below);
+  - **shear Vz and bending moment My** from RFEM (sagging plotted down), plus axial force N where there is any;
+  - the **member moment capacity φMb of every segment** as dashed red lines on the moment diagram, labelled with φMb and the share used – the tab's own segment checks;
+  - for an SLS combination, the **deflection relative to the unit ends**.
+  Hover for the values at a point; Refresh, Save PDF and Print as for the beam sheet. The window follows the tab in front, beam sheet or RFEM tab. Loads, Reactions and Deflection limit are hidden on an RFEM tab (RFEM gives no loads).
+- **Equally spaced restraints** on the RFEM tab: new row above the restraints table – *n equal segments*, with the restraint code for each flange (default L / L). n = 6 adds 5 restraints at L/6 (e.g. fly braces), on top of the table; a table row at the same x takes its place, so one brace that differs can still be entered there. Blank n = none. The Design Summary's restraint count includes them.
+- **Import date fixed**: the RFEM Data sheet stored the import time as a date number, so the tab showed "imported 46366.6166…". Now stored as text ("10 Dec 2026 14:48") – re-run Import from RFEM.
+- **RFEM unlocks straight after the import**: RFEM showed "Application is locked by connection of an external application" until Windows dropped the idle connection (about 100 s). The add-in now lets it go after 1 s.
+- "Members in unit" on the RFEM tab renamed **RFEM members (in order)** – it lists the RFEM member numbers in the unit, not a count.
+- Template: **OAR - RFEM Steel Member Design.xlsx** updated (equal segments row 47, passed to OAR.RFEMRESULTS / OAR.RFEMSEGMENTS as a new optional last argument). Existing RFEM tabs keep working without it; to use equal segments on an existing workbook, copy a tab from the new template.
+
 ## v0.9.0 – RFEM steel member design
 - **OAR > RFEM > Import from RFEM**: reads the active RFEM 6 model straight from RFEM (its WebService, through Dlubal's own C# client) – no Python script, no export. Members, member sets, load combinations and their design situations, member forces at every result point, and SLS deflections go onto a hidden **RFEM Data** sheet in the job workbook. Re-run after any change in RFEM; the restraints on the tabs are kept.
   - RFEM must be open with the model calculated, and its WebService server running (RFEM > Options > Program Options > Web Services, port 8081).
@@ -13,7 +26,7 @@ The calc sheet shows the version it was calculated with (title block, under the 
   - the restraint table and factor box of the steel beam sheet (F / P / L / U / C per flange, αm and kl overrides, kl, kr, continuous restraint), 40 rows;
   - checks: φMsx, φMbx top and bottom flange (per segment), shear, compression, tension, Cl 8.3, 8.4.2, 8.4.4, 8.4.5 combined actions, and SLS deflection, each with the governing combination and location; page 3 shows the working.
 - New worksheet functions OAR.RFEMRESULTS and OAR.RFEMSEGMENTS.
-- Not yet: the RFEM view in View graphics (next release).
+- Not yet: the RFEM view in View graphics (v0.9.1).
 
 ### Engine (from the previous merge)
 - New `Members` module (AS 4100 Sections 6 and 8): form factor kf (Cl. 6.2), member section constant αb from Tables 6.3.3(A) and (B) (hot-rolled UB/UC 0; channels 0.5 for kf = 1.0 and 1.0 for kf < 1.0; welded from as-rolled plate 0.5; cold-formed RHS/SHS −0.5; overridable), compression member capacity (Cl. 6.3.3), minor-axis section moment capacity for UB/UC/WB (Cl. 5.2), gross-yield tension φNt, and combined actions: Cl. 8.3 section (incl. biaxial), Cl. 8.4.2 in-plane, Cl. 8.4.4 out-of-plane and Cl. 8.4.5 biaxial member capacity, for compression and tension.

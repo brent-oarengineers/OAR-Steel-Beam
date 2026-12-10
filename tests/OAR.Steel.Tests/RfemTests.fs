@@ -196,5 +196,71 @@ let tests =
               let pts = RfemImport.stitchDeflections [ 1, false ] st (Map.ofList [ 1, 4.0 ])
               let _, mid, _ = pts.[1]
               near 1e-9 7.0 mid "10 - (2 + 4)/2"
+          }
+
+          test "equal segments: the row n | top | bottom, blank n = none, bad codes reported" {
+              let row (cells: Cell list) = Array2D.init 1 cells.Length (fun _ j -> cells.[j])
+              let full n t b = row [ n; Str "top"; t; Str "bottom"; b ]
+              Expect.equal (Inputs.equalSpacing (full (Num 6.0) (Str "L") (Str "L"))) (Some(6, Some RL, Some RL)) "6, L / L"
+              Expect.equal (Inputs.equalSpacing (full Blank (Str "L") (Str "L"))) None "blank n"
+              Expect.equal (Inputs.equalSpacing (full (Num 1.0) (Str "L") (Str "L"))) None "n = 1: no restraints"
+              Expect.equal (Inputs.equalSpacing (row [ Num 4.0; Str "–"; Str "F" ])) (Some(4, None, Some RF)) "3-cell row, bottom only"
+              Expect.throws (fun () -> Inputs.equalSpacing (full (Num 2.5) (Str "L") (Str "L")) |> ignore) "n not whole"
+              Expect.throws (fun () -> Inputs.equalSpacing (full (Num 6.0) (Str "U") (Str "L")) |> ignore) "U not allowed"
+              Expect.throws (fun () -> Inputs.equalSpacing (full (Num 6.0) Blank Blank) |> ignore) "no flange given"
+          }
+
+          test "equal segments: n − 1 restraints at L/n, a table row at the same x wins" {
+              let table = [ rp 0.0 "F" "F"; rp 11517.4 "F" "F"; rp l1 "F" "F" ]
+              let pts = Inputs.withEqualSpacing l1 (Some(6, Some RL, Some RL)) table
+              Expect.equal pts.Length 7 "2 ends + 5 braces (the one at L/2 from the table)"
+              let xs = pts |> List.map (fun p -> p.X)
+              Expect.isTrue (xs = List.sort xs) "sorted by x"
+              near 0.1 (l1 / 6.0) xs.[1] "first brace at L/6"
+              Expect.equal (pts |> List.find (fun p -> abs (p.X - 11517.4) < 1.0)).Top (Some RF) "table row kept at L/2"
+              Expect.equal (Inputs.withEqualSpacing l1 None table) table "no spacing: table unchanged"
+          }
+
+          test "B1 with 6 equal segments instead of the table gives RFEM's 0.942" {
+              let pts = Inputs.withEqualSpacing l1 (Some(6, Some RL, Some RL)) [ rp 0.0 "F" "F"; rp l1 "F" "F" ]
+              let inp =
+                  { Section = Sections.find "530UB82"; Grade = 300; Length = l1; Restraints = pts
+                    K = k1; LeX = Some l1; LeY = Some l1; AlphaB = None; DeflectionRatio = 250.0; DeflectionAbs = None }
+              let r = Rfem.design inp (uls "b1") (sls "b1")
+              near 0.001 0.942 (worstSeg Bottom r).Utilisation "bottom flange utilisation"
+          }
+
+          test "View graphics for an RFEM unit: list, picture with φMb lines, readout" {
+              let r = b1 ()
+              let pts = [ rp 0.0 "F" "F"; rp 3839.1 "L" "L"; rp 7678.3 "L" "L"; rp 11517.4 "L" "L"; rp 15356.5 "L" "L"; rp 19195.6 "L" "L"; rp l1 "F" "F" ]
+              let ulsCombos = uls "b1"
+              let d: RfemGraphicsData =
+                  { Title = "B1 · M3 · 530UB82"
+                    Length = l1
+                    Restraints = pts
+                    ContinuousTop = false
+                    ContinuousBottom = false
+                    Uls = ulsCombos
+                    Sls = []
+                    Deflections = sls "b1"
+                    Segments = r.Segments
+                    ComboNames = Map.ofList [ "CO11", "1.2G + 1.5Q" ] }
+              let src = Graphics.ofRfem d
+              Expect.isFalse src.HasLoads "no loads on an RFEM tab"
+              let items = src.Items
+              Expect.equal items.Head.Id "Envelope" "envelope first"
+              Expect.equal (items |> List.filter (fun i -> i.Group = "ULS combinations") |> List.length) (ulsCombos.Length + 1) "every ULS combination"
+              let co11 = items |> List.find (fun i -> i.Id = "CO11")
+              Expect.stringContains co11.Description "1.2G + 1.5Q" "combination name"
+              let all = { Loads = true; Reactions = true; Shear = true; Moment = true; Deflection = true; Restraints = true; Limit = true; Capacity = true }
+              let case = src.Solve co11
+              let scene = case.Draw all 1100.0 800.0
+              let texts = scene.Prims |> List.choose (function PText(_, _, t, _, _, _, _) -> Some t | _ -> None)
+              Expect.isTrue (texts |> List.exists (fun t -> t.StartsWith "φMb 367 ·" || t.StartsWith "φMb bot. = 367")) "bottom flange φMb line, as the sheet"
+              Expect.isTrue (texts |> List.exists (fun t -> t = "Flange restraints")) "restraints strip"
+              Expect.isTrue (texts |> List.exists (fun t -> t = "3,839")) "segment dimension"
+              Expect.stringContains (case.Readout 11517.4) "My = " "readout"
+              let env = src.Solve items.Head
+              Expect.isNonEmpty (env.Draw all 1100.0 800.0).Prims "envelope picture"
           } ]
 

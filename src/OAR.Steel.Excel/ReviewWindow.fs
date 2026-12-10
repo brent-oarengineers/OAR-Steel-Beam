@@ -166,7 +166,7 @@ module private SheetInputs =
             | Some r -> norm r.Value2
             | None -> value ws "Span"
         if Object.ReferenceEquals(size, missing) || Object.ReferenceEquals(span, missing) then
-            failwith "this isn't an OAR steel beam sheet, or its layout is too old for View graphics (needs v0.3.6 or later)"
+            failwith "this isn't an OAR steel beam sheet or RFEM member tab, or its layout is too old for View graphics (needs v0.3.6 or later)"
         Functions.reviewData
             (text (value ws "BeamRef"))
             size
@@ -185,6 +185,102 @@ module private SheetInputs =
             (criteria ws)
             (value ws "Grade")
             (kFactors ws)
+
+    // ---------- RFEM member tabs ----------
+
+    /// The OAR.RFEMRESULTS formula of an RFEM member tab (cell W6), "" on other sheets
+    let private rfemFormula (ws: XlSheet) =
+        match tryRange ws "W6" with
+        | None -> ""
+        | Some r ->
+            let get (prop: string) =
+                try
+                    // Formula2 (dynamic arrays) is not in the Excel 2013 object model the add-in is built against
+                    match r.GetType().InvokeMember(prop, System.Reflection.BindingFlags.GetProperty, null, r, null) with
+                    | :? string as f -> f
+                    | _ -> ""
+                with _ ->
+                    ""
+            let has (f: string) = f.IndexOf("OAR.RFEMRESULTS(", StringComparison.OrdinalIgnoreCase) >= 0
+            match get "Formula2" with
+            | f when has f -> f
+            | _ ->
+                match get "Formula" with
+                | f when has f -> f
+                | _ -> ""
+
+    /// The arguments of OAR.RFEMRESULTS(...) as written in the formula (top-level commas only)
+    let private rfemArgs (formula: string) : string list =
+        let key = "OAR.RFEMRESULTS("
+        let i = formula.IndexOf(key, StringComparison.OrdinalIgnoreCase)
+        if i < 0 then
+            []
+        else
+            let args = ResizeArray<string>()
+            let sb = Text.StringBuilder()
+            let mutable depth = 0
+            let mutable j = i + key.Length
+            let mutable fin = false
+            while not fin && j < formula.Length do
+                let c = formula.[j]
+                match c with
+                | '(' ->
+                    depth <- depth + 1
+                    sb.Append c |> ignore
+                | ')' when depth = 0 -> fin <- true
+                | ')' ->
+                    depth <- depth - 1
+                    sb.Append c |> ignore
+                | ',' when depth = 0 ->
+                    args.Add(sb.ToString().Trim())
+                    sb.Clear() |> ignore
+                | _ -> sb.Append c |> ignore
+                j <- j + 1
+            args.Add(sb.ToString().Trim())
+            List.ofSeq args
+
+    /// One argument evaluated on the sheet, in the shape a worksheet function gets it
+    let private evalArg (ws: XlSheet) (a: string) : obj =
+        if a = "" then
+            missing
+        else
+            match (try ws.Evaluate(box a) with _ -> null) with
+            | :? XlRange as r -> norm r.Value2
+            | v -> norm v
+
+    /// An RFEM steel member tab (OAR - RFEM Steel Member Design.xlsx)
+    let isRfemSheet (ws: XlSheet) = rfemFormula ws <> ""
+
+    let private cellText (ws: XlSheet) (address: string) =
+        try
+            (text (norm (ws.Range(address, Type.Missing).Value2))).Trim()
+        with _ ->
+            ""
+
+    /// Job details from the RFEM tab's header block (JOB No. G1, PROJECT G2, MEMBER G3, BY G4, DATE I1)
+    let rfemPageInfo (ws: XlSheet) : PageInfo =
+        let project = cellText ws "G2"
+        { Job = cellText ws "G1"
+          Project = (if project.StartsWith("Project name", StringComparison.OrdinalIgnoreCase) then "" else project)
+          By = cellText ws "G4"
+          Date =
+            (try
+                match norm (ws.Range("I1", Type.Missing).Value2) with
+                | :? float as d when d > 1.0 -> DateTime.FromOADate(d).ToString("dd/MM/yyyy")
+                | v -> (text v).Trim()
+             with _ ->
+                 "")
+          BeamRef = cellText ws "G3"
+          Folder = (try (ws.Parent :?> Microsoft.Office.Interop.Excel.Workbook).Path with _ -> "") }
+
+    /// Read an RFEM tab: its OAR.RFEMRESULTS arguments, evaluated, through the same engine run as the tab
+    let readRfem (ws: XlSheet) : GraphicsSource =
+        let args = rfemArgs (rfemFormula ws) |> List.map (evalArg ws) |> List.toArray
+        if args.Length < 13 then
+            failwith "this isn't an OAR RFEM steel member tab (OAR.RFEMRESULTS not found in W6)"
+        let at i = if i < args.Length then args.[i] else missing
+        Functions.rfemGraphics (cellText ws "G3") (at 0) (at 1) (at 2) (at 3) (at 4) (at 5) (at 6) (at 7) (at 8) (at 9)
+            (at 10) (at 11) (at 12) (at 13) (evalArg ws "RFEM_Combos")
 
 /// The drawing surface: double-buffered so the hover line doesn't flicker
 type private Canvas() as this =
@@ -317,10 +413,8 @@ module private Printer =
         doc.PrintPage.Add(fun e -> page info makeScene e)
         doc
 
-type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as this =
+type private ReviewForm(load: unit -> GraphicsSource, pageInfo: unit -> PageInfo) as this =
     inherit Form()
-
-    let groups = [ "Load cases"; "Serviceability"; "Combinations" ]
     let tree =
         new TreeView(Dock = DockStyle.Left, Width = 215, HideSelection = false, ShowLines = false, ShowRootLines = false,
                      ShowPlusMinus = false, FullRowSelect = true, ShowNodeToolTips = true, BorderStyle = BorderStyle.None)
@@ -344,8 +438,8 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
     let canvas = new Canvas(Dock = DockStyle.Fill, BackColor = Color.White)
     let hint = "Move the mouse along the beam for the values at a point.  Pick a case or combination on the left."
 
-    let mutable data: ReviewData option = None
-    let mutable solution: ReviewSolution option = None
+    let mutable data: GraphicsSource option = None
+    let mutable solution: GraphicsCase option = None
     let mutable scene: Scene option = None
     let mutable problem = ""
     let mutable hover = nan
@@ -367,11 +461,11 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
     /// Rebuild the picture for the current case, tick boxes and window size
     let redraw () =
         scene <- None
-        match data, solution with
-        | Some d, Some sol ->
+        match solution with
+        | Some sol ->
             try
                 let s = scale ()
-                scene <- Some(Review.scene d sol (view ()) (float canvas.ClientSize.Width / s) (float canvas.ClientSize.Height / s))
+                scene <- Some(sol.Draw (view ()) (float canvas.ClientSize.Width / s) (float canvas.ClientSize.Height / s))
                 problem <- ""
             with e ->
                 problem <- e.Message
@@ -383,7 +477,7 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
         match data with
         | Some d ->
             try
-                solution <- Some(Review.solve d item)
+                solution <- Some(d.Solve item)
                 problem <- ""
             with e ->
                 problem <- item.Id + ": " + e.Message
@@ -395,13 +489,13 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
     /// Print what is showing (the selected case and the ticked parts) on one A4 page, landscape or portrait:
     /// to a PDF file when `toPdf`, otherwise through the print dialog
     let output (toPdf: bool) =
-        match data, solution with
-        | Some d, Some sol ->
+        match solution with
+        | Some sol ->
             try
                 let info = pageInfo ()
                 let v = view ()
                 let title = sprintf "%s %s - loads and analysis" (if info.BeamRef = "" then "Beam" else info.BeamRef) sol.Item.Id
-                use doc = Printer.document title info (fun w h -> Review.scene d sol v w h)
+                use doc = Printer.document title info (fun w h -> sol.Draw v w h)
                 if toPdf && Printer.hasPdfPrinter () then
                     let clean = String(title |> Seq.map (fun c -> if Array.contains c (IO.Path.GetInvalidFileNameChars()) then '-' else c) |> Seq.toArray)
                     use dialog = new SaveFileDialog(Title = "Save loads and analysis as PDF", Filter = "PDF (*.pdf)|*.pdf", FileName = clean + ".pdf", OverwritePrompt = true)
@@ -445,7 +539,10 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
             tree.Nodes.Clear()
             let mutable first: TreeNode = null
             let mutable kept: TreeNode = null
-            for g in groups do
+            // an RFEM tab has no applied loads, reactions or deflection limits
+            for cb in [ cbLoads; cbReactions; cbLimit ] do
+                cb.Visible <- d.HasLoads
+            for g in d.Groups do
                 let items = d.Items |> List.filter (fun i -> i.Group = g)
                 if not items.IsEmpty then
                     let parent = tree.Nodes.Add g
@@ -513,7 +610,7 @@ type private ReviewForm(load: unit -> ReviewData, pageInfo: unit -> PageInfo) as
                 let x = float e.X / scale ()
                 if x >= sc.X0 && x <= sc.X1 then
                     hover <- x
-                    status.Text <- Review.readout sol (sc.Length * (x - sc.X0) / (sc.X1 - sc.X0))
+                    status.Text <- sol.Readout (sc.Length * (x - sc.X0) / (sc.X1 - sc.X0))
                 else
                     hover <- nan
                     status.Text <- hint
@@ -575,7 +672,7 @@ module ReviewWindow =
     /// to that tab if it is a steel beam sheet, and otherwise keeps showing the beam it had
     let sheetActivated (sh: obj) =
         match sh with
-        | :? Microsoft.Office.Interop.Excel.Worksheet as ws when (openForm ()).IsSome && SheetInputs.isBeamSheet ws ->
+        | :? Microsoft.Office.Interop.Excel.Worksheet as ws when (openForm ()).IsSome && (SheetInputs.isBeamSheet ws || SheetInputs.isRfemSheet ws) ->
             sheet <- ws
             queueReload ()
         | _ -> ()
@@ -587,7 +684,13 @@ module ReviewWindow =
         | Some f -> f.Close()
         | None -> ()
         sheet <- ws
-        let form = new ReviewForm((fun () -> SheetInputs.read sheet), (fun () -> SheetInputs.pageInfo sheet))
+        // the sheet in front decides each time (the window follows the tab brought forward)
+        let load () =
+            if SheetInputs.isRfemSheet sheet then SheetInputs.readRfem sheet
+            else Graphics.ofBeam (SheetInputs.read sheet)
+        let info () =
+            if SheetInputs.isRfemSheet sheet then SheetInputs.rfemPageInfo sheet else SheetInputs.pageInfo sheet
+        let form = new ReviewForm(load, info)
         current <- Some form
         let owner =
             { new IWin32Window with

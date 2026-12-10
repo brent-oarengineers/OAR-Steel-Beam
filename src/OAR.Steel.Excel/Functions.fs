@@ -9,7 +9,7 @@ open OAR.Steel
 [<Literal>]
 let Category = "OAR Steel"
 
-let private version = "0.9.0"
+let private version = "0.9.1"
 
 // ---------- conversion helpers ----------
 
@@ -779,7 +779,7 @@ let private rfemUnitSection (unit: string) (units: obj) (secOverride: obj) (grad
 
 /// Engine run for one RFEM tab. The last few results are cached on their inputs: the tab's results and
 /// segment spills are two calls with the same arguments.
-let private rfemCache = Collections.Generic.Dictionary<string, RfemDesignResult * Section * int * float * string>()
+let private rfemCache = Collections.Generic.Dictionary<string, RfemDesignResult * Section * int * float * string * RestraintPoint list>()
 
 let private rfemKey (args: obj list) =
     let sb = Text.StringBuilder()
@@ -795,8 +795,8 @@ let private rfemKey (args: obj list) =
 
 let private rfemRun
     (unit: obj) (secOverride: obj) (gradeOverride: obj) (units: obj) (forces: obj) (defl: obj)
-    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj) =
-    let key = rfemKey [ unit; secOverride; gradeOverride; units; forces; defl; restraints; kfactors; deflRatio; deflAbs; leX; leY; alphaB ]
+    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj) (equal: obj) =
+    let key = rfemKey [ unit; secOverride; gradeOverride; units; forces; defl; restraints; kfactors; deflRatio; deflAbs; leX; leY; alphaB; equal ]
     match rfemCache.TryGetValue key with
     | true, v -> v
     | _ ->
@@ -809,7 +809,10 @@ let private rfemRun
             { Section = sec
               Grade = g
               Length = len
-              Restraints = arg "restraints" (fun () -> Inputs.restraints (grid restraints))
+              Restraints =
+                let table = arg "restraints" (fun () -> Inputs.restraints (grid restraints))
+                let spacing = if isMissing equal then None else arg "equal segments" (fun () -> Inputs.equalSpacing (grid equal))
+                Inputs.withEqualSpacing len spacing table
               K = arg "k factors" (fun () -> Inputs.kFactors (grid kfactors))
               LeX = optMm "le,x" leX
               LeY = optMm "le,y" leY
@@ -821,11 +824,35 @@ let private rfemRun
         let sls = arg "deflections" (fun () -> RfemImport.readDeflections unitId (grid defl))
         let r = Rfem.design inp uls sls
         if rfemCache.Count > 20 then rfemCache.Clear()
-        let v = (r, sec, g, len, u.Members)
+        let v = (r, sec, g, len, u.Members, inp.Restraints)
         rfemCache.[key] <- v
         v
 
 let private xText (x: float) = sprintf "x %.2f m" (x / 1000.0)
+
+/// Everything the OAR > View graphics window needs for an RFEM member tab, from the same arguments as the
+/// tab's OAR.RFEMRESULTS (so the window shows exactly what the tab calculates). `combos` = RFEM_Combos.
+let rfemGraphics
+    (title: string) (unit: obj) (secOverride: obj) (gradeOverride: obj) (units: obj) (forces: obj) (defl: obj)
+    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj) (equal: obj)
+    (combos: obj)
+    : GraphicsSource =
+    let r, sec, _, len, _, pts = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB equal
+    let unitId = str unit
+    let k = Inputs.kFactors (grid kfactors)
+    let names = if isMissing combos then Map.empty else (try RfemImport.comboNames (grid combos) with _ -> Map.empty)
+    let d: RfemGraphicsData =
+        { Title = String.Join(" · ", [ title.Trim(); unitId; sec.Designation; sprintf "L = %.3f m" (len / 1000.0) ] |> List.filter (fun t -> t <> ""))
+          Length = len
+          Restraints = pts
+          ContinuousTop = k.ContinuousTop
+          ContinuousBottom = k.ContinuousBottom
+          Uls = RfemImport.readUls unitId (grid forces)
+          Sls = RfemImport.readClass "SLS" unitId (grid forces)
+          Deflections = RfemImport.readDeflections unitId (grid defl)
+          Segments = r.Segments
+          ComboNames = names }
+    Graphics.ofRfem d
 
 [<ExcelFunction(Name = "OAR.RFEMRESULTS",
                 Description = "Designs an RFEM design unit to AS 4100 and spills its results as key | value | unit (read by the RFEM steel member tab)",
@@ -844,9 +871,10 @@ let oarRfemResults
     ([<ExcelArgument(Name = "leX", Description = "compression le major axis, m (blank = L)")>] leX: obj)
     ([<ExcelArgument(Name = "leY", Description = "compression le minor axis, m (blank = largest restraint spacing)")>] leY: obj)
     ([<ExcelArgument(Name = "alphaB", Description = "αb override (blank = Table 6.3.3)")>] alphaB: obj)
+    ([<ExcelArgument(Name = "[equalSegments]", Description = "n | – | top code | – | bottom code: n − 1 equally spaced restraints (optional)")>] equal: obj)
     : obj =
     guard (fun () ->
-        let r, sec, g, len, members = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB
+        let r, sec, g, len, members, pts = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB equal
         let kn = Units.toKN
         let knm = Units.toKNm
         let worst (l: 'a list) (f: 'a -> float) = if l.IsEmpty then None else Some(List.maxBy f l)
@@ -862,6 +890,7 @@ let oarRfemResults
         num' "grade" (float g) ""
         num' "L" (len / 1000.0) "m"
         add "members" (box members) ""
+        num' "restraints" (float pts.Length) ""
         // section capacities
         num' "fy" r.MomentX.Fy "MPa"
         num' "Zex" (r.MomentX.Ze / 1e3) "mm³ x10³"
@@ -935,10 +964,10 @@ let oarRfemResults
                 Category = Category)>]
 let oarRfemSegments
     (unit: obj) (secOverride: obj) (gradeOverride: obj) (units: obj) (forces: obj) (defl: obj)
-    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj)
+    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj) (equal: obj)
     : obj =
     guard (fun () ->
-        let r, _, _, _, _ = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB
+        let r, _, _, _, _, _ = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB equal
         let governing =
             r.Segments
             |> List.groupBy (fun s -> s.Flange, s.X1, s.X2)
