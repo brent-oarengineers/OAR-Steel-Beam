@@ -3,13 +3,14 @@
   <PropertyGroup>
     <!-- .NET Framework 4.8 is built into Windows 10/11, so users need nothing but the .xll -->
     <TargetFramework>net48</TargetFramework>
-    <Version>0.8.11</Version>
+    <Version>0.9.0</Version>
     <!-- copy FSharp.Core.dll next to the add-in so the .dna can pack it -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Functions.fs" />
+    <Compile Include="RfemLink.fs" />
     <Compile Include="ReviewWindow.fs" />
     <Compile Include="Layout.fs" />
   </ItemGroup>
@@ -23,6 +24,8 @@
     <!-- Excel object model (print event, hiding rows); packed into the .xll -->
     <PackageReference Include="ExcelDna.Interop" Version="15.0.1" />
     <!-- lets the .NET Framework 4.8 build run on any machine (including the GitHub build server) without the targeting pack -->
+    <!-- RFEM 6 WebService client (Dlubal's own), for OAR > Import from RFEM -->
+    <PackageReference Include="Dlubal.RFEMWebServiceLibrary" Version="6.12.11" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
@@ -30,6 +33,8 @@
     <!-- confirmation box for OAR > Clear inputs; the View graphics window -->
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <!-- WCF BasicHttpBinding for the RFEM WebService -->
+    <Reference Include="System.ServiceModel" />
   </ItemGroup>
 
   <ItemGroup>

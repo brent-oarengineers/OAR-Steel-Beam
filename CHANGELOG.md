@@ -3,11 +3,22 @@
 Each version that reaches `main` is built, tested and published automatically as a GitHub Release.
 The calc sheet shows the version it was calculated with (title block, under the green bar).
 
-## Unreleased – RFEM member design engine (core only)
+## v0.9.0 – RFEM steel member design
+- **OAR > RFEM > Import from RFEM**: reads the active RFEM 6 model straight from RFEM (its WebService, through Dlubal's own C# client) – no Python script, no export. Members, member sets, load combinations and their design situations, member forces at every result point, and SLS deflections go onto a hidden **RFEM Data** sheet in the job workbook. Re-run after any change in RFEM; the restraints on the tabs are kept.
+  - RFEM must be open with the model calculated, and its WebService server running (RFEM > Options > Program Options > Web Services, port 8081).
+  - Design units: every member set (members chained end to end through their nodes; a member running backwards is flipped, with Vz and Mz sign-corrected), plus every member that is in no set.
+  - ULS / SLS from each combination's design situation. Assign *Member result intermediate points* (e.g. 0.1L) to the members in RFEM, or the diagrams have points at the nodes only.
+- New template **OAR - RFEM Steel Member Design.xlsx** (Calc Templates), one tab per design unit, in the house calc style:
+  - pick the unit from a drop-down; section and grade come from RFEM (override cells for sections named differently);
+  - the restraint table and factor box of the steel beam sheet (F / P / L / U / C per flange, αm and kl overrides, kl, kr, continuous restraint), 40 rows;
+  - checks: φMsx, φMbx top and bottom flange (per segment), shear, compression, tension, Cl 8.3, 8.4.2, 8.4.4, 8.4.5 combined actions, and SLS deflection, each with the governing combination and location; page 3 shows the working.
+- New worksheet functions OAR.RFEMRESULTS and OAR.RFEMSEGMENTS.
+- Not yet: the RFEM view in View graphics (next release).
+
+### Engine (from the previous merge)
 - New `Members` module (AS 4100 Sections 6 and 8): form factor kf (Cl. 6.2), member section constant αb from Tables 6.3.3(A) and (B) (hot-rolled UB/UC 0; channels 0.5 for kf = 1.0 and 1.0 for kf < 1.0; welded from as-rolled plate 0.5; cold-formed RHS/SHS −0.5; overridable), compression member capacity (Cl. 6.3.3), minor-axis section moment capacity for UB/UC/WB (Cl. 5.2), gross-yield tension φNt, and combined actions: Cl. 8.3 section (incl. biaxial), Cl. 8.4.2 in-plane, Cl. 8.4.4 out-of-plane and Cl. 8.4.5 biaxial member capacity, for compression and tension.
 - New `Rfem` module: designs one RFEM design unit (member or member set) from the stations written by `rfem_reader.py`. Member moment segments per flange from the restraints table (same codes, kt, αm and overrides as the beam sheet; kl from the factor box by critical flange, since RFEM gives no load positions), combined actions at every station of every ULS combination (φMbx from the segment covering that station), shear, and SLS deflection relative to the unit ends.
 - Benchmarked against the RFEM 6 Steel Design add-on: roof beam 530UB82, 23 m with L/L restraints at L/6 – 0.942 (identical); beam-column 250UC72.9 with 600 kN compression and biaxial bending – η Cl. 8.4.5 = 0.954 against RFEM's 0.952 with RFEM's settings (αb 0.5, kl 1.4). Benchmark data in `tests/OAR.Steel.Tests/Data`.
-- No change to the add-in or template yet: the RFEM calc tab and the RFEM view in View graphics follow in the next PR.
 
 ## v0.8.11 – CHECK INPUTS with the reason, instead of #REF!
 - An RHS / SHS with a grade it isn't made in (e.g. the default Grade 300) used to show #REF! through the strength rows. Now:

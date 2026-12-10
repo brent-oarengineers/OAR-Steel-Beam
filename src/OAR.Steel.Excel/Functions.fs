@@ -9,7 +9,7 @@ open OAR.Steel
 [<Literal>]
 let Category = "OAR Steel"
 
-let private version = "0.8.11"
+let private version = "0.9.0"
 
 // ---------- conversion helpers ----------
 
@@ -760,3 +760,198 @@ let reviewData
                 Uls.checkAll c.Sec c.Grade c.E c.Beam c.Loads points (Inputs.kFactors (grid kfactors)) (strengthCombos c.Beam combos)
             with _ ->
                 [] }
+
+// ---------- RFEM member design (data from OAR > Import from RFEM, on the RFEM Data sheet) ----------
+
+/// Section, grade and length (mm) of an RFEM design unit, with the tab's optional overrides
+let private rfemUnitSection (unit: string) (units: obj) (secOverride: obj) (gradeOverride: obj) =
+    let u = RfemImport.readUnit unit (grid units)
+    let sec =
+        if not (isMissing secOverride) then Sections.find (str secOverride)
+        else
+            match RfemImport.sectionDesignation u.Section with
+            | Ok s -> s
+            | Error e -> failwith e
+    let g =
+        if not (isMissing gradeOverride) then grade gradeOverride
+        else defaultArg (RfemImport.gradeNumber u.Grade) 300
+    u, sec, g
+
+/// Engine run for one RFEM tab. The last few results are cached on their inputs: the tab's results and
+/// segment spills are two calls with the same arguments.
+let private rfemCache = Collections.Generic.Dictionary<string, RfemDesignResult * Section * int * float * string>()
+
+let private rfemKey (args: obj list) =
+    let sb = Text.StringBuilder()
+    for a in args do
+        match a with
+        | :? (obj[,]) as g ->
+            sb.Append('[').Append(Array2D.length1 g).Append('x').Append(Array2D.length2 g).Append(':') |> ignore
+            for v in Seq.cast<obj> g do
+                sb.Append(string v).Append('|') |> ignore
+            sb.Append(']') |> ignore
+        | v -> sb.Append(string v).Append(';') |> ignore
+    sb.ToString()
+
+let private rfemRun
+    (unit: obj) (secOverride: obj) (gradeOverride: obj) (units: obj) (forces: obj) (defl: obj)
+    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj) =
+    let key = rfemKey [ unit; secOverride; gradeOverride; units; forces; defl; restraints; kfactors; deflRatio; deflAbs; leX; leY; alphaB ]
+    match rfemCache.TryGetValue key with
+    | true, v -> v
+    | _ ->
+        let unitId = str unit
+        if unitId = "" then failwith "pick the RFEM design unit"
+        let u, sec, g = arg "unit" (fun () -> rfemUnitSection unitId units secOverride gradeOverride)
+        let len = u.Length * 1000.0
+        let optMm name (o: obj) = if isMissing o then None else Some(num name o * 1000.0)
+        let inp: RfemDesignInput =
+            { Section = sec
+              Grade = g
+              Length = len
+              Restraints = arg "restraints" (fun () -> Inputs.restraints (grid restraints))
+              K = arg "k factors" (fun () -> Inputs.kFactors (grid kfactors))
+              LeX = optMm "le,x" leX
+              LeY = optMm "le,y" leY
+              AlphaB = (if isMissing alphaB then None else Some(num "αb" alphaB))
+              DeflectionRatio = numOr "deflection limit L/" 250.0 deflRatio
+              DeflectionAbs = (if isMissing deflAbs then None else Some(num "absolute deflection limit" deflAbs)) }
+        let uls = arg "forces" (fun () -> RfemImport.readUls unitId (grid forces))
+        if uls.IsEmpty then failwithf "%s has no ULS results in the RFEM import" unitId
+        let sls = arg "deflections" (fun () -> RfemImport.readDeflections unitId (grid defl))
+        let r = Rfem.design inp uls sls
+        if rfemCache.Count > 20 then rfemCache.Clear()
+        let v = (r, sec, g, len, u.Members)
+        rfemCache.[key] <- v
+        v
+
+let private xText (x: float) = sprintf "x %.2f m" (x / 1000.0)
+
+[<ExcelFunction(Name = "OAR.RFEMRESULTS",
+                Description = "Designs an RFEM design unit to AS 4100 and spills its results as key | value | unit (read by the RFEM steel member tab)",
+                Category = Category)>]
+let oarRfemResults
+    ([<ExcelArgument(Name = "unit", Description = "design unit, e.g. MS3 or M47")>] unit: obj)
+    ([<ExcelArgument(Name = "sectionOverride", Description = "OAR designation, blank = from RFEM")>] secOverride: obj)
+    ([<ExcelArgument(Name = "gradeOverride", Description = "blank = from RFEM")>] gradeOverride: obj)
+    ([<ExcelArgument(Name = "units", Description = "RFEM_Units")>] units: obj)
+    ([<ExcelArgument(Name = "forces", Description = "RFEM_Forces")>] forces: obj)
+    ([<ExcelArgument(Name = "deflections", Description = "RFEM_Defl")>] defl: obj)
+    ([<ExcelArgument(Name = "restraints", Description = "x mm | Ref | Description | Top | Bottom | αm top | αm bottom | kl top | kl bottom")>] restraints: obj)
+    ([<ExcelArgument(Name = "kfactors", Description = "kl down, up / kr top, bottom / continuous / kl free tip")>] kfactors: obj)
+    ([<ExcelArgument(Name = "deflRatio", Description = "deflection limit L / n")>] deflRatio: obj)
+    ([<ExcelArgument(Name = "deflAbs", Description = "absolute deflection limit mm (optional)")>] deflAbs: obj)
+    ([<ExcelArgument(Name = "leX", Description = "compression le major axis, m (blank = L)")>] leX: obj)
+    ([<ExcelArgument(Name = "leY", Description = "compression le minor axis, m (blank = largest restraint spacing)")>] leY: obj)
+    ([<ExcelArgument(Name = "alphaB", Description = "αb override (blank = Table 6.3.3)")>] alphaB: obj)
+    : obj =
+    guard (fun () ->
+        let r, sec, g, len, members = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB
+        let kn = Units.toKN
+        let knm = Units.toKNm
+        let worst (l: 'a list) (f: 'a -> float) = if l.IsEmpty then None else Some(List.maxBy f l)
+        let rows = ResizeArray<obj list>()
+        let add (k: string) (v: obj) (u: string) = rows.Add [ box k; v; box u ]
+        let num' (k: string) (v: float) u = add k (box v) u
+        let check (k: string) (actual: float option) (limit: float option) (where: string) (util: float option) (u: string) =
+            add (k + ".actual") (match actual with Some v -> box v | None -> box "") u
+            add (k + ".limit") (match limit with Some v -> box v | None -> box "") u
+            add (k + ".where") (box where) ""
+            add (k + ".util") (match util with Some v -> box v | None -> box "") ""
+        add "section" (box sec.Designation) ""
+        num' "grade" (float g) ""
+        num' "L" (len / 1000.0) "m"
+        add "members" (box members) ""
+        // section capacities
+        num' "fy" r.MomentX.Fy "MPa"
+        num' "Zex" (r.MomentX.Ze / 1e3) "mm³ x10³"
+        add "classx" (box (sprintf "%A" r.MomentX.Class)) ""
+        num' "phiMsx" (knm r.MomentX.PhiMs) "kN·m"
+        (match r.MomentY with
+         | Some m ->
+             num' "Zey" (m.Ze / 1e3) "mm³ x10³"
+             num' "phiMsy" (knm m.PhiMs) "kN·m"
+         | None ->
+             add "Zey" (box "") ""
+             add "phiMsy" (box "") "")
+        num' "phiVv" (kn r.Shear.PhiVv) "kN"
+        num' "kf" r.CompressionX.Kf ""
+        num' "phiNs" (kn r.CompressionX.PhiNs) "kN"
+        num' "phiNt" (kn (Members.tensionPhi sec g)) "kN"
+        // compression
+        for k, c in [ "x", r.CompressionX; "y", r.CompressionY ] do
+            num' ("le" + k) (c.Le / 1000.0) "m"
+            num' ("lambdan" + k) c.LambdaN ""
+            num' ("alphab" + k) c.AlphaB ""
+            num' ("alphac" + k) c.AlphaC ""
+            num' ("phiNc" + k) (kn c.PhiNc) "kN"
+        // checks (checks table rows)
+        let sx = r.Combined |> List.filter (fun c -> c.Mx > 0.0)
+        let gm = worst sx (fun c -> c.Mx)
+        check "msx" (gm |> Option.map (fun c -> knm c.Mx)) (Some(knm r.MomentX.PhiMs))
+            (match gm with Some c -> sprintf "%s · %s" c.Combo (xText c.X) | None -> "")
+            (gm |> Option.map (fun c -> c.Mx / r.MomentX.PhiMs)) "kN·m"
+        for k, f in [ "mbtop", Top; "mbbot", Bottom ] do
+            let g' = worst (r.Segments |> List.filter (fun s -> s.Flange = f)) (fun s -> s.Utilisation)
+            check k (g' |> Option.map (fun s -> knm s.Mm)) (g' |> Option.map (fun s -> knm s.MemberCap.PhiMb))
+                (match g' with Some s -> sprintf "%s · %s" s.Combo (xText s.XAtMm) | None -> "no compression")
+                (g' |> Option.map (fun s -> s.Utilisation)) "kN·m"
+        let gv = worst r.ShearChecks (fun s -> s.Utilisation)
+        check "shear" (gv |> Option.map (fun s -> kn s.VStar)) (Some(kn r.Shear.PhiVv))
+            (match gv with Some s -> sprintf "%s · %s" s.Combo (xText s.X) | None -> "") (gv |> Option.map (fun s -> s.Utilisation)) "kN"
+        let phiNc = min r.CompressionX.PhiNc r.CompressionY.PhiNc
+        let gc = worst (r.Combined |> List.filter (fun c -> c.NStar > 0.0)) (fun c -> c.NStar)
+        check "comp" (gc |> Option.map (fun c -> kn c.NStar)) (Some(kn phiNc))
+            (match gc with Some c -> sprintf "%s · %s" c.Combo (xText c.X) | None -> "no compression")
+            (gc |> Option.map (fun c -> c.NStar / phiNc)) "kN"
+        let phiNt = Members.tensionPhi sec g
+        let gt = worst (r.Combined |> List.filter (fun c -> c.NStar < 0.0)) (fun c -> -c.NStar)
+        check "tens" (gt |> Option.map (fun c -> kn -c.NStar)) (Some(kn phiNt))
+            (match gt with Some c -> sprintf "%s · %s" c.Combo (xText c.X) | None -> "no tension")
+            (gt |> Option.map (fun c -> -c.NStar / phiNt)) "kN"
+        for k, f in [ "c83", (fun (c: CombinedCheck) -> c.Section); "c842", (fun c -> c.InPlane); "c844", (fun c -> c.OutOfPlane); "c845", (fun c -> c.Biaxial) ] do
+            let g' = worst (r.Combined |> List.filter (fun c -> not (Double.IsNaN(f c)))) f
+            check k None None (match g' with Some c -> sprintf "%s · %s" c.Combo (xText c.X) | None -> "") (g' |> Option.map f) ""
+        (match r.Deflection with
+         | Some d -> check "defl" (Some d.Delta) (Some d.Limit) (sprintf "%s · %s" d.Combo (xText d.X)) (Some d.Utilisation) "mm"
+         | None -> check "defl" None None "no SLS results" None "mm")
+        // combined actions working at the governing station
+        (match worst r.Combined (fun c -> c.Utilisation) with
+         | Some c ->
+             num' "NStar" (kn c.NStar) "kN"
+             num' "MxStar" (knm c.Mx) "kN·m"
+             num' "MyStar" (knm c.My) "kN·m"
+             num' "phiMrx" (knm c.PhiMrx) "kN·m"
+             num' "phiMix" (knm c.PhiMix) "kN·m"
+             num' "phiMox" (knm c.PhiMox) "kN·m"
+             num' "phiMiy" (knm c.PhiMiy) "kN·m"
+             add "combinedGov" (box (sprintf "%s · %s · %s" c.Basis c.Combo (xText c.X))) ""
+         | None -> ())
+        add "warnings" (box (String.Join("; ", r.Warnings))) ""
+        table [ for row in rows -> row ])
+
+[<ExcelFunction(Name = "OAR.RFEMSEGMENTS",
+                Description = "Spills the governing member moment check of every flange segment of an RFEM design unit: combo | segment m (* = override) | flange · ends | Le m | αm | αs | φMb kN.m | M* kN.m | utilisation",
+                Category = Category)>]
+let oarRfemSegments
+    (unit: obj) (secOverride: obj) (gradeOverride: obj) (units: obj) (forces: obj) (defl: obj)
+    (restraints: obj) (kfactors: obj) (deflRatio: obj) (deflAbs: obj) (leX: obj) (leY: obj) (alphaB: obj)
+    : obj =
+    guard (fun () ->
+        let r, _, _, _, _ = rfemRun unit secOverride gradeOverride units forces defl restraints kfactors deflRatio deflAbs leX leY alphaB
+        let governing =
+            r.Segments
+            |> List.groupBy (fun s -> s.Flange, s.X1, s.X2)
+            |> List.map (fun (_, l) -> List.maxBy (fun (s: SegmentCheck) -> s.Utilisation) l)
+            |> List.sortBy (fun s -> (if s.Flange = Top then 0 else 1), s.X1)
+        table
+            [ for s in governing ->
+                  [ box s.Combo
+                    box (sprintf "%.2f–%.2f%s" (s.X1 / 1000.0) (s.X2 / 1000.0) (if s.MemberCap.AlphaMOverridden || s.KlOverridden then " *" else ""))
+                    box ((if s.Flange = Top then "Top " else "Bottom ") + s.Ends)
+                    box (s.MemberCap.Le / 1000.0)
+                    box s.MemberCap.AlphaM
+                    box s.MemberCap.AlphaS
+                    box (Units.toKNm s.MemberCap.PhiMb)
+                    box (Units.toKNm s.Mm)
+                    box s.Utilisation ] ])
