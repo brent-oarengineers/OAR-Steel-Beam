@@ -298,10 +298,10 @@ module RfemImport =
             {| Members = cellText (at 2); Section = cellText (at 3); Grade = cellText (at 4); MemberType = cellText (at 5)
                Length = cellNum (at 6) |}
 
-    /// ULS combinations of one unit as engine input (N, N.mm, mm)
-    let readUls (unit: string) (forcesGrid: Cell[,]) : RfemCombo list =
+    /// Combinations of one unit of one class ("ULS" or "SLS") as engine input (N, N.mm, mm)
+    let readClass (cls: string) (unit: string) (forcesGrid: Cell[,]) : RfemCombo list =
         rowsFor unit forcesGrid
-        |> List.filter (fun r -> cellText r.[2] = "ULS")
+        |> List.filter (fun r -> cellText r.[2] = cls)
         |> List.groupBy (fun r -> cellText r.[1])
         |> List.map (fun (co, rs) ->
             { Id = co
@@ -311,6 +311,17 @@ module RfemImport =
                     { X = cellNum r.[3] * 1000.0; N = cellNum r.[4] * 1e3; Vy = cellNum r.[5] * 1e3; Vz = cellNum r.[6] * 1e3
                       Mt = cellNum r.[7] * 1e6; My = cellNum r.[8] * 1e6; Mz = cellNum r.[9] * 1e6 })
                 |> List.sortBy (fun s -> s.X) })
+
+    /// ULS combinations of one unit as engine input (N, N.mm, mm)
+    let readUls (unit: string) (forcesGrid: Cell[,]) = readClass "ULS" unit forcesGrid
+
+    /// CO id -> combination name, from the combinations table (CO | Name | ...)
+    let comboNames (combosGrid: Cell[,]) : Map<string, string> =
+        [ for i in 0 .. Array2D.length1 combosGrid - 1 do
+              if Array2D.length2 combosGrid >= 2 then
+                  let id = cellText combosGrid.[i, 0]
+                  if id.StartsWith("CO", StringComparison.OrdinalIgnoreCase) then yield id, cellText combosGrid.[i, 1] ]
+        |> Map.ofList
 
     let readDeflections (unit: string) (deflGrid: Cell[,]) : RfemDeflection list =
         rowsFor unit deflGrid

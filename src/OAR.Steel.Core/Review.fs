@@ -318,6 +318,55 @@ module Review =
         else
             sprintf "%g × %s = %s %s" (System.Math.Round(f, 3)) (fmt (abs unfactored)) (fmt (abs factored)) unit
 
+    /// The flange restraints strip as entered: codes above a beam line for the top flange, below it for the
+    /// bottom, with the dimensions between each flange's restraints. Drawn from pixel row y; returns the height used.
+    let restraintStrip (add: Prim -> unit) (px: float -> float) (l: float) (x0: float) (x1: float) (y: float)
+                       (restraints: RestraintPoint list) (note: string) (continuousTop: bool) (continuousBottom: bool) =
+        let yb = y + 58.0
+        add (PText(14.0, y + 9.0, "Flange restraints", ink, 9.0, Left, true))
+        add (PText(124.0, y + 9.0, "F full  ·  P partial  ·  L lateral  ·  U unrestrained  ·  C continuous to the next restraint", muted, 8.5, Left, false))
+        add (PLine(px 0.0, yb, px l, yb, beamColour, 2.5, false))
+        add (PText(x0 - 16.0, yb - 12.0, "top", muted, 8.5, Right, false))
+        add (PText(x0 - 16.0, yb + 12.0, "bottom", muted, 8.5, Right, false))
+        if note <> "" then
+            add (PText((x0 + x1) / 2.0, yb - 12.0, "Restraints table: " + note, red, 8.5, Centre, false))
+        let codeColour =
+            function
+            | RF -> ink
+            | RP -> "#555555"
+            | RL -> "#2F6EBA"
+            | RU -> red
+            | RC -> "#B07D2B"
+        let pts = restraints |> List.filter (fun p -> p.X >= -1e-6 && p.X <= l + 1e-6) |> List.sortBy (fun p -> p.X)
+        for side, pick, whole in [ -1.0, (fun (p: RestraintPoint) -> p.Top), continuousTop; 1.0, (fun (p: RestraintPoint) -> p.Bottom), continuousBottom ] do
+            let flange = pts |> List.choose (fun p -> pick p |> Option.map (fun t -> p.X, t))
+            let band (a: float) (b: float) =
+                add (PLine(px a, yb + side * 4.0, px b, yb + side * 4.0, codeColour RC, 3.0, false))
+            if whole then
+                band 0.0 l
+                add (PText((x0 + x1) / 2.0, yb + side * 12.0, "continuously restrained (factor box)", codeColour RC, 8.5, Centre, true))
+            else
+                // dimensions between this flange's restraints (and to the beam ends), outside the codes:
+                // the segment lengths the member checks use
+                if not flange.IsEmpty then
+                    let yd = yb + side * 28.0
+                    let marks = (0.0 :: l :: (flange |> List.map fst)) |> List.map (fun x -> System.Math.Round(x, 3)) |> List.distinct |> List.sort
+                    add (PLine(px 0.0, yd, px l, yd, muted, 0.8, false))
+                    for m in marks do
+                        add (PLine(px m, yd - 4.0, px m, yd + 4.0, muted, 0.8, false))
+                    for a, b in List.pairwise marks do
+                        let text = (b - a).ToString("#,0", System.Globalization.CultureInfo.InvariantCulture)
+                        if px b - px a > textWidth 8.0 text + 4.0 then
+                            add (PText((px a + px b) / 2.0, yd + side * 8.0, text, muted, 8.0, Centre, false))
+                let nexts = if flange.IsEmpty then [] else (flange.Tail |> List.map Some) @ [ None ]
+                for (x, t), next in List.zip flange nexts do
+                    add (PLine(px x, yb, px x, yb + side * 5.0, codeColour t, 1.5, false))
+                    add (PText(px x, yb + side * 12.0, RestraintType.code t, codeColour t, 9.5, Centre, true))
+                    match t, next with
+                    | RC, Some(x2, _) -> band x x2
+                    | _ -> ()
+        110.0
+
     /// The picture for one item at the given window size
     let scene (data: ReviewData) (sol: ReviewSolution) (view: ReviewView) (width: float) (height: float) : Scene =
         let beam = data.Beam
@@ -523,50 +572,7 @@ module Review =
 
         // ---- flange restraints as entered: codes above the line for the top flange, below for the bottom
         if view.Restraints && (not data.Restraints.IsEmpty || data.RestraintsNote <> "" || data.ContinuousTop || data.ContinuousBottom) then
-            let yb = y + 58.0
-            add (PText(14.0, y + 9.0, "Flange restraints", ink, 9.0, Left, true))
-            add (PText(124.0, y + 9.0, "F full  ·  P partial  ·  L lateral  ·  U unrestrained  ·  C continuous to the next restraint", muted, 8.5, Left, false))
-            add (PLine(px 0.0, yb, px l, yb, beamColour, 2.5, false))
-            add (PText(x0 - 16.0, yb - 12.0, "top", muted, 8.5, Right, false))
-            add (PText(x0 - 16.0, yb + 12.0, "bottom", muted, 8.5, Right, false))
-            if data.RestraintsNote <> "" then
-                add (PText((x0 + x1) / 2.0, yb - 12.0, "Restraints table: " + data.RestraintsNote, red, 8.5, Centre, false))
-            let codeColour =
-                function
-                | RF -> ink
-                | RP -> "#555555"
-                | RL -> "#2F6EBA"
-                | RU -> red
-                | RC -> "#B07D2B"
-            let pts = data.Restraints |> List.filter (fun p -> p.X >= -1e-6 && p.X <= l + 1e-6) |> List.sortBy (fun p -> p.X)
-            for side, pick, whole in [ -1.0, (fun (p: RestraintPoint) -> p.Top), data.ContinuousTop; 1.0, (fun (p: RestraintPoint) -> p.Bottom), data.ContinuousBottom ] do
-                let flange = pts |> List.choose (fun p -> pick p |> Option.map (fun t -> p.X, t))
-                let band (a: float) (b: float) =
-                    add (PLine(px a, yb + side * 4.0, px b, yb + side * 4.0, codeColour RC, 3.0, false))
-                if whole then
-                    band 0.0 l
-                    add (PText((x0 + x1) / 2.0, yb + side * 12.0, "continuously restrained (factor box)", codeColour RC, 8.5, Centre, true))
-                else
-                    // dimensions between this flange's restraints (and to the beam ends), outside the codes:
-                    // the segment lengths the member checks use
-                    if not flange.IsEmpty then
-                        let yd = yb + side * 28.0
-                        let marks = (0.0 :: l :: (flange |> List.map fst)) |> List.map (fun x -> System.Math.Round(x, 3)) |> List.distinct |> List.sort
-                        add (PLine(px 0.0, yd, px l, yd, muted, 0.8, false))
-                        for m in marks do
-                            add (PLine(px m, yd - 4.0, px m, yd + 4.0, muted, 0.8, false))
-                        for a, b in List.pairwise marks do
-                            let text = (b - a).ToString("#,0", System.Globalization.CultureInfo.InvariantCulture)
-                            if px b - px a > textWidth 8.0 text + 4.0 then
-                                add (PText((px a + px b) / 2.0, yd + side * 8.0, text, muted, 8.0, Centre, false))
-                    let nexts = if flange.IsEmpty then [] else (flange.Tail |> List.map Some) @ [ None ]
-                    for (x, t), next in List.zip flange nexts do
-                        add (PLine(px x, yb, px x, yb + side * 5.0, codeColour t, 1.5, false))
-                        add (PText(px x, yb + side * 12.0, RestraintType.code t, codeColour t, 9.5, Centre, true))
-                        match t, next with
-                        | RC, Some(x2, _) -> band x x2
-                        | _ -> ()
-            y <- y + 110.0
+            y <- y + restraintStrip add px l x0 x1 y data.Restraints data.RestraintsNote data.ContinuousTop data.ContinuousBottom
 
         // ---- diagrams
         let panels =
@@ -746,3 +752,310 @@ module Review =
         sprintf
             "<svg xmlns='http://www.w3.org/2000/svg' width='%s' height='%s' viewBox='0 0 %s %s' font-family='Segoe UI, Arial, sans-serif'>\n<rect width='100%%' height='100%%' fill='white'/>\n%s\n</svg>"
             (n s.Width) (n s.Height) (n s.Width) (n s.Height) body
+
+// ---------------------------------------------------------------- the View graphics window's source
+
+/// One case picked in the View graphics window: its picture at any window size and the hover readout
+type GraphicsCase =
+    { Item: ReviewItem
+      /// view, width, height -> picture
+      Draw: ReviewView -> float -> float -> Scene
+      /// x mm -> status bar text
+      Readout: float -> string }
+
+/// What the View graphics window shows: a steel beam sheet or an RFEM member tab
+type GraphicsSource =
+    { Title: string
+      /// the headings of the list on the left, in order
+      Groups: string list
+      Items: ReviewItem list
+      /// false for an RFEM tab: no applied loads, reactions or deflection limits to show
+      HasLoads: bool
+      Solve: ReviewItem -> GraphicsCase }
+
+/// An RFEM design unit as the window draws it: the imported diagrams and the tab's own restraints and checks
+type RfemGraphicsData =
+    { Title: string
+      /// unit length, mm
+      Length: float
+      /// the tab's restraints (table plus equally spaced ones)
+      Restraints: RestraintPoint list
+      ContinuousTop: bool
+      ContinuousBottom: bool
+      Uls: RfemCombo list
+      Sls: RfemCombo list
+      Deflections: RfemDeflection list
+      /// the tab's member moment checks (every segment, every ULS combination)
+      Segments: SegmentCheck list
+      /// CO id -> RFEM combination name
+      ComboNames: Map<string, string> }
+
+module RfemReview =
+
+    let private ink = "#222222"
+    let private muted = "#777777"
+    let private gridColour = "#C8C8C8"
+    let private red = "#C0392B"
+    let private beamColour = "#2B2B2B"
+    let private textWidth (size: float) (s: string) = float s.Length * size * 0.74
+    let private fmt = Review.fmt
+
+    /// CO12 after CO9
+    let private coOrder (id: string) =
+        let digits = id |> Seq.filter System.Char.IsDigit |> Seq.toArray |> System.String
+        match System.Int32.TryParse digits with
+        | true, n -> n, id
+        | _ -> System.Int32.MaxValue, id
+
+    let groups = [ "ULS combinations"; "SLS combinations" ]
+
+    let private comboTitle (d: RfemGraphicsData) (id: string) =
+        match d.ComboNames.TryFind id with
+        | Some n when n.Trim() <> "" -> id + " – " + n.Trim()
+        | _ -> id
+
+    /// The list on the left: the ULS envelope, each ULS combination, each SLS combination
+    let items (d: RfemGraphicsData) : ReviewItem list =
+        let item group service (id: string) (desc: string) envelope : ReviewItem =
+            { Id = id
+              Group = group
+              Description = desc
+              Combos = []
+              IsEnvelope = envelope
+              Service = service
+              Limit = None }
+        [ if d.Uls.Length >= 2 then
+              yield item "ULS combinations" false "Envelope" (sprintf "Envelope of the %d ULS combinations" d.Uls.Length) true
+          for c in d.Uls |> List.sortBy (fun c -> coOrder c.Id) do
+              yield item "ULS combinations" false c.Id (comboTitle d c.Id + "  (ULS)") false
+          for c in d.Sls |> List.sortBy (fun c -> coOrder c.Id) do
+              yield item "SLS combinations" true c.Id (comboTitle d c.Id + "  (SLS)") false ]
+
+    /// The combinations an item covers, and its SLS deflection stations (x mm, uz mm)
+    let private casesOf (d: RfemGraphicsData) (item: ReviewItem) =
+        let combos =
+            if item.IsEnvelope then d.Uls
+            else (d.Uls @ d.Sls) |> List.filter (fun c -> c.Id = item.Id)
+        let defl =
+            if item.Service then
+                d.Deflections |> List.filter (fun x -> x.Combo = item.Id) |> List.sortBy (fun x -> x.X) |> List.map (fun x -> x.X, x.Uz)
+            else
+                []
+        combos, defl
+
+    /// Every station x of the combinations (mm), sorted, no duplicates
+    let private stationXs (combos: RfemCombo list) =
+        combos |> List.collect (fun c -> c.Stations |> List.map (fun s -> s.X)) |> List.distinct |> List.sort
+
+    /// (min, max) over the combinations of a station quantity at x
+    let private rangeAt (combos: RfemCombo list) (f: RfemStation -> float) (x: float) =
+        let vs = combos |> List.map (fun c -> Rfem.valueAt f c.Stations x)
+        if vs.IsEmpty then 0.0, 0.0 else List.min vs, List.max vs
+
+    let private interp (pts: (float * float) list) (x: float) =
+        match pts with
+        | [] -> 0.0
+        | _ ->
+            let arr = List.toArray pts
+            if x <= fst arr.[0] then snd arr.[0]
+            elif x >= fst arr.[arr.Length - 1] then snd arr.[arr.Length - 1]
+            else
+                let i = arr |> Array.findIndex (fun (px, _) -> px > x)
+                let (xa, va), (xb, vb) = arr.[i - 1], arr.[i]
+                if xb - xa < 1e-9 then vb else va + (vb - va) * (x - xa) / (xb - xa)
+
+    let private hasAxial (combos: RfemCombo list) =
+        combos |> List.exists (fun c -> c.Stations |> List.exists (fun s -> abs s.N > 1000.0))
+
+    /// Status bar text at x (mm)
+    let readout (d: RfemGraphicsData) (item: ReviewItem) (x: float) =
+        let combos, defl = casesOf d item
+        if combos.IsEmpty then
+            ""
+        else
+            let x = max 0.0 (min x d.Length)
+            let show (lo: float, hi: float) (k: float) =
+                if item.IsEnvelope then sprintf "%s to %s" (fmt (lo * k)) (fmt (hi * k))
+                else fmt (hi * k)
+            let v = show (rangeAt combos (fun s -> s.Vz) x) 1e-3
+            let m = show (rangeAt combos (fun s -> s.My) x) 1e-6
+            let n = if hasAxial combos then sprintf "      N = %s kN" (show (rangeAt combos (fun s -> s.N) x) 1e-3) else ""
+            let dl = if defl.IsEmpty then "" else sprintf "      uz = %s mm" (fmt (interp defl x))
+            sprintf "x = %.3f m      Vz = %s kN      My = %s kN·m%s%s" (x / 1000.0) v m n dl
+
+    /// One diagram panel. `lines`: one polyline per combination (x mm, value), or for an envelope the lower
+    /// and upper lines (filled between). `limits`: (from mm, to mm, signed value, text, short text) drawn as
+    /// dashed red lines, labelled with the longer text where it fits.
+    let private panel (add: Prim -> unit) (px: float -> float) (l: float) (width: float) (yt: float) (hp: float)
+                      (title: string) (colour: string) (plotDown: bool) (envelope: bool)
+                      (lines: (float * float) list list) (limits: (float * float * float * string * string) list) =
+        add (PText(14.0, yt + 9.0, title, ink, 9.0, Left, true))
+        let ya, yb = yt + 34.0, yt + hp - 20.0
+        let values = (lines |> List.collect (List.map snd)) @ (limits |> List.map (fun (_, _, v, _, _) -> v))
+        let vmin = List.fold min 0.0 values
+        let vmax = List.fold max 0.0 values
+        let flat = vmax - vmin < 1e-9
+        let span = if flat then 1.0 else vmax - vmin
+        let py (v: float) =
+            if flat then (ya + yb) / 2.0
+            else
+                let t = (v - vmin) / span
+                if plotDown then ya + t * (yb - ya) else yb - t * (yb - ya)
+        let zero = py 0.0
+        let toPx (pts: (float * float) list) = pts |> List.map (fun (x, v) -> px x, py v)
+        match lines with
+        | [ lo; hi ] when envelope ->
+            let a, b = toPx lo, toPx hi
+            if not flat then add (PPolygon(b @ List.rev a, colour, 0.16, "", 0.0))
+            add (PPolyline(a, colour, 1.8))
+            add (PPolyline(b, colour, 1.8))
+        | _ ->
+            for ln in lines do
+                let p = toPx ln
+                if not p.IsEmpty then
+                    add (PPolygon((fst p.Head, zero) :: p @ [ fst (List.last p), zero ], colour, 0.14, "", 0.0))
+                    add (PPolyline(p, colour, 1.8))
+        add (PLine(px 0.0, zero, px l, zero, beamColour, 1.0, false))
+        // peak labels: the largest and the smallest value
+        let all = lines |> List.concat
+        let label (x: float, v: float) =
+            if abs v > 1e-6 * (abs vmax + abs vmin + 1e-9) then
+                let yv = py v
+                add (PPolygon([ px x - 3.0, yv; px x, yv - 3.0; px x + 3.0, yv; px x, yv + 3.0 ], colour, 1.0, "", 0.0))
+                let text = sprintf "%s  @ %.2f m" (fmt v) (x / 1000.0)
+                let half = textWidth 8.5 text / 2.0
+                let cx = max (8.0 + half) (min (width - 8.0 - half) (px x))
+                add (PText(cx, (if yv < zero then yv - 10.0 else yv + 10.0), text, ink, 8.5, Centre, false))
+        if not all.IsEmpty then
+            let hiPt = all |> List.maxBy snd
+            let loPt = all |> List.minBy snd
+            if snd hiPt > 0.0 then label hiPt
+            if snd loPt < 0.0 then label loPt
+        // limit / capacity lines
+        for a, b, v, text, short in limits do
+            let y = py v
+            add (PLine(px a, y, px b, y, red, 1.2, true))
+            let room = px b - px a - 6.0
+            match [ text; short ] |> List.tryFind (fun t -> textWidth 8.0 t <= room) with
+            | Some t -> add (PText((px a + px b) / 2.0, (if y < zero then y - 8.0 else y + 8.0), t, red, 8.0, Centre, false))
+            | None -> ()
+
+    /// φMb of each segment checked for these combinations, as moment-diagram lines: top flange on the
+    /// sagging side, bottom flange on the hogging side; neighbours with the same φMb joined
+    let private capacityLines (d: RfemGraphicsData) (ids: Set<string>) =
+        d.Segments
+        |> List.filter (fun c -> ids.Contains c.Combo)
+        |> List.groupBy (fun c -> c.Flange, System.Math.Round(c.X1, 3), System.Math.Round(c.X2, 3))
+        |> List.map (fun ((flange, a, b), cs) ->
+            let cap = cs |> List.map (fun c -> Units.toKNm c.MemberCap.PhiMb) |> List.min
+            let used = cs |> List.map (fun c -> c.Utilisation) |> List.max
+            flange, a, b, cap, used)
+        |> List.sortBy (fun (f, a, _, _, _) -> (f = Bottom), a)
+        |> List.fold
+            (fun acc (f, a, b, cap, used) ->
+                match acc with
+                | (f0, a0, b0, cap0, used0) :: rest when f0 = f && abs (b0 - a) < 1.0 && abs (cap0 - cap) < 0.0005 * cap ->
+                    (f, a0, b, min cap0 cap, max used0 used) :: rest
+                | _ -> (f, a, b, cap, used) :: acc)
+            []
+        |> List.rev
+        |> List.map (fun (flange, a, b, cap, used) ->
+            let top = (flange = Top)
+            a, b, (if top then cap else -cap),
+            sprintf "φMb %s = %s kN·m  ·  %.0f%%" (if top then "top" else "bot.") (fmt cap) (100.0 * used),
+            sprintf "φMb %s · %.0f%%" (fmt cap) (100.0 * used))
+
+    /// The picture for one item at the given window size
+    let scene (d: RfemGraphicsData) (item: ReviewItem) (view: ReviewView) (width: float) (height: float) : Scene =
+        let l = d.Length
+        let combos, defl = casesOf d item
+        let x0, x1 = 70.0, max 200.0 (width - 70.0)
+        let px (x: float) = x0 + (x1 - x0) * x / l
+        let prims = ResizeArray<Prim>()
+        let add (p: Prim) = prims.Add p
+
+        // ---- header
+        add (PText(14.0, 16.0, sprintf "%s   –   %s" item.Id d.Title, ink, 11.0, Left, true))
+        add (PText(14.0, 34.0, item.Description + "   ·   forces from RFEM (member axes; My sagging +)", muted, 9.0, Left, false))
+
+        // ---- member line, end nodes and length
+        let beamY = 66.0
+        add (PLine(px 0.0, beamY, px l, beamY, beamColour, 4.0, false))
+        for x, name in [ 0.0, "end 1"; l, "end 2" ] do
+            add (PPolygon([ px x - 4.0, beamY - 4.0; px x + 4.0, beamY - 4.0; px x + 4.0, beamY + 4.0; px x - 4.0, beamY + 4.0 ], "#FFFFFF", 1.0, beamColour, 1.5))
+            add (PText(px x, beamY - 13.0, name, muted, 8.5, Centre, false))
+        add (PLine(px 0.0, beamY + 18.0, px l, beamY + 18.0, muted, 1.0, false))
+        for x in [ 0.0; l ] do
+            add (PLine(px x, beamY + 13.0, px x, beamY + 23.0, muted, 1.0, false))
+        add (PText((px 0.0 + px l) / 2.0, beamY + 28.0, l.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture), muted, 8.5, Centre, false))
+        let mutable y = beamY + 40.0
+
+        // ---- restraints
+        if view.Restraints then
+            y <- y + Review.restraintStrip add px l x0 x1 y d.Restraints "" d.ContinuousTop d.ContinuousBottom
+
+        // ---- diagrams
+        let xs = stationXs combos
+        let series (f: RfemStation -> float) (k: float) =
+            if item.IsEnvelope then
+                let lo = xs |> List.map (fun x -> x, k * fst (rangeAt combos f x))
+                let hi = xs |> List.map (fun x -> x, k * snd (rangeAt combos f x))
+                [ lo; hi ]
+            else
+                combos |> List.map (fun c -> c.Stations |> List.map (fun s -> s.X, k * f s))
+        let ids = combos |> List.map (fun c -> c.Id) |> Set.ofList
+        let capacities = if view.Capacity && not item.Service then capacityLines d ids else []
+        let panels =
+            [ if hasAxial combos && view.Shear then
+                  yield "Axial force N (kN, tension +)", "#7B5EA7", false, series (fun s -> s.N) 1e-3, [], 0.8
+              if view.Shear then yield "Shear force Vz (kN)", "#5B7A8C", false, series (fun s -> s.Vz) 1e-3, [], 1.0
+              if view.Moment then
+                  let w = if capacities.IsEmpty then 1.0 else 1.8
+                  yield "Bending moment My (kN·m, sagging plotted down)", "#465A52", true, series (fun s -> s.My) 1e-6, capacities, w
+              if view.Deflection && not defl.IsEmpty then
+                  yield "Deflection uz (mm, relative to the unit ends, plotted downward)", "#8A6D3B", true, [ defl ], [], 1.0 ]
+        if combos.IsEmpty then
+            add (PText((x0 + x1) / 2.0, y + 30.0, "No RFEM results for this combination on this unit", red, 9.5, Centre, false))
+        elif not panels.IsEmpty then
+            let weights = panels |> List.map (fun (_, _, _, _, _, w) -> w)
+            let unit = max 70.0 ((height - 10.0 - y) / List.sum weights)
+            let tops = weights |> List.scan (fun acc w -> acc + w * unit) y
+            panels
+            |> List.iteri (fun k (title, colour, down, lines, limits, w) ->
+                panel add px l width tops.[k] (w * unit) title colour down item.IsEnvelope lines limits)
+            y <- List.last tops
+        let result: Scene =
+            { Width = width
+              Height = max height y
+              Prims = List.ofSeq prims
+              X0 = x0
+              X1 = x1
+              Length = l }
+        result
+
+module Graphics =
+
+    /// A steel beam sheet, through Review
+    let ofBeam (d: ReviewData) : GraphicsSource =
+        { Title = d.Title
+          Groups = [ "Load cases"; "Serviceability"; "Combinations" ]
+          Items = d.Items
+          HasLoads = true
+          Solve =
+            fun item ->
+                let sol = Review.solve d item
+                { Item = item
+                  Draw = fun v w h -> Review.scene d sol v w h
+                  Readout = Review.readout sol } }
+
+    /// An RFEM member tab
+    let ofRfem (d: RfemGraphicsData) : GraphicsSource =
+        { Title = d.Title
+          Groups = RfemReview.groups
+          Items = RfemReview.items d
+          HasLoads = false
+          Solve =
+            fun item ->
+                { Item = item
+                  Draw = fun v w h -> RfemReview.scene d item v w h
+                  Readout = RfemReview.readout d item } }

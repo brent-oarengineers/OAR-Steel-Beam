@@ -34,6 +34,16 @@ module RfemLink =
         b.UseDefaultWebProxy <- false
         b
 
+    /// RFEM keeps its window locked ("Application is locked by connection of an external application")
+    /// while a client's HTTP connection to its WebService is open. .NET keeps an idle connection in its
+    /// pool for 100 s after the last call, so for RFEM's address it is cut to 1 s: the lock clears as soon
+    /// as the import is done.
+    let private shortIdle (url: string) =
+        try
+            Net.ServicePointManager.FindServicePoint(Uri url).MaxIdleTime <- 1000
+        with _ ->
+            ()
+
     let private close (c: ICommunicationObject) =
         try
             if c.State = CommunicationState.Faulted then c.Abort() else c.Close()
@@ -45,6 +55,7 @@ module RfemLink =
     /// Read the active model and sort it into design units. progress: short text for the status bar.
     let read (progress: string -> unit) : RfemImportResult =
         let log = ResizeArray<string>()
+        shortIdle address
         let app = new RfemApp(binding (), EndpointAddress(address))
         let modelUrl =
             try
@@ -61,6 +72,7 @@ module RfemLink =
             with _ ->
                 modelUrl
         close app
+        shortIdle modelUrl
         let model = new RfemModel(binding (), EndpointAddress(modelUrl))
         try
             let numbers t =
@@ -261,7 +273,9 @@ module RfemLink =
             col + header.Length + 1
         let infoRows =
             [ [ box "Model"; box r.Model ]
-              [ box "Imported"; box (DateTime.Now.ToString("dd MMM yyyy HH:mm")) ]
+              // leading apostrophe: kept as text (Excel would otherwise turn it into a date serial number,
+              // which the tab then shows as 46366.61...)
+              [ box "Imported"; box ("'" + DateTime.Now.ToString("dd MMM yyyy HH:mm")) ]
               [ box "Address"; box address ] ]
             @ (r.Log |> List.map (fun l -> [ box "Note"; box l ]))
         let c1 = put 1 "RFEM_Info" [ "Item"; "Value" ] infoRows

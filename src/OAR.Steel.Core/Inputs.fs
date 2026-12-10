@@ -268,6 +268,60 @@ module Inputs =
                         KlOverrideBottom = klCol 8 "kl bottom" }
                   yield p ]
 
+    /// Equally spaced restraints, one row: n | (label) | top code | (label) | bottom code, as on the RFEM tab
+    /// (a 3-cell row n | top | bottom also works). n equal segments = n − 1 restraints at L/n, 2L/n, ...
+    /// on the flanges given (F, P, L or C; – or blank = none). None when n is blank, 0 or 1.
+    let equalSpacing (grid: Cell[,]) : (int * RestraintType option * RestraintType option) option =
+        let cols = Array2D.length2 grid
+        if Array2D.length1 grid < 1 || cols < 3 then
+            None
+        else
+            let at j = grid.[0, j]
+            let topCell, botCell = if cols >= 5 then at 2, at 4 else at 1, at 2
+            match optNum 1 "equal segments n" (at 0) with
+            | None -> None
+            | Some v when v < 1.5 && v > -0.5 -> None
+            | Some v ->
+                if abs (v - Math.Round v) > 1e-9 || v < 2.0 || v > 100.0 then
+                    failwithf "equal segments: n must be a whole number from 2 to 100 (got %g)" v
+                let code (name: string) (c: Cell) =
+                    match (text c).Trim() with
+                    | ""
+                    | "–"
+                    | "-"
+                    | "—" -> None
+                    | t ->
+                        match RestraintType.tryParse t with
+                        | Some RU -> failwithf "equal segments: %s flange code U is only for a free end – use F, P, L or C" name
+                        | Some r -> Some r
+                        | None -> failwithf "equal segments: %s flange code '%s' must be F, P, L, C or –" name t
+                let top, bottom = code "top" topCell, code "bottom" botCell
+                if top.IsNone && bottom.IsNone then
+                    failwith "equal segments: give a restraint code for the top and/or bottom flange (e.g. L)"
+                Some(int (Math.Round v), top, bottom)
+
+    /// The restraints table plus the equally spaced restraints. A table row within 1 mm of a spacing point
+    /// takes its place (the table wins), so a brace that differs from the rest can still be entered there.
+    let withEqualSpacing (length: float) (spacing: (int * RestraintType option * RestraintType option) option) (pts: RestraintPoint list) =
+        match spacing with
+        | None -> pts
+        | Some(n, top, bottom) ->
+            let added =
+                [ for i in 1 .. n - 1 do
+                      let x = length * float i / float n
+                      if not (pts |> List.exists (fun p -> abs (p.X - x) <= 1.0)) then
+                          let p: RestraintPoint =
+                              { X = x
+                                Ref = sprintf "%d/%d L" i n
+                                Top = top
+                                Bottom = bottom
+                                AlphaMTop = None
+                                AlphaMBottom = None
+                                KlOverrideTop = None
+                                KlOverrideBottom = None }
+                          yield p ]
+            (pts @ added) |> List.sortBy (fun p -> p.X)
+
     /// k factors, 2 to 4 rows x 2: kl (load down, load up) | kr (top, bottom) | [continuous Yes/No (top, bottom)] |
     /// [kl for a free (U) tip (load down, load up), default 2.0 / 1.0]
     let kFactors (grid: Cell[,]) : KFactors =

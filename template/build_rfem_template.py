@@ -105,9 +105,10 @@ label("L1", '=IFERROR("calculated with "&OAR.VERSION(),"OAR Steel add-in not loa
 # ---------------- helper area (hidden, not printed): OAR.RFEMRESULTS spill ----------------
 U_ROW = 30; SEC_OVR = 31; GR_OVR = 32
 R_FIRST, R_LAST = 49, 88           # restraint rows
+EQ = 47                            # equally spaced restraints: n in E, top code in G, bottom code in I
 FB = R_LAST + 4                    # factor box header row
 ARGS = (f"$E${U_ROW},$E${SEC_OVR},$E${GR_OVR},RFEM_Units,RFEM_Forces,RFEM_Defl,"
-        f"$B${R_FIRST}:$J${R_LAST},$E${FB+1}:$F${FB+4},$E$37,$E$38,$E$39,$E$40,$E$41")
+        f"$B${R_FIRST}:$J${R_LAST},$E${FB+1}:$F${FB+4},$E$37,$E$38,$E$39,$E$40,$E$41,$E${EQ}:$I${EQ}")
 RES = "W6"
 for col, w in (("W", 14), ("X", 30), ("Y", 10)): ws.column_dimensions[col].width = w
 label("W5", "OAR.RFEMRESULTS (not printed)", 7, LEFT, GREY, i=True)
@@ -135,7 +136,7 @@ for x in ws["I10:K10"][0]: x.border = BOX
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['$I$10="PASS"'], fill=PatternFill(bgColor=CALC_FILL), font=Font(color=GREEN, bold=True)))
 ws.conditional_formatting.add("I10:K10", FormulaRule(formula=['OR($I$10="FAIL",$I$10="CHECK INPUTS")'], fill=PatternFill(bgColor=FAIL_FILL), font=Font(color=RED, bold=True)))
 ws.row_dimensions[10].height = 20
-label("B11", f'=IF({ERR},MID($W$6,7,200),"Unit "&$E${U_ROW}&"  ·  L = "&TEXT({R("L",0)},"0.000")&" m  ·  Grade "&{R("grade")}&"  ·  "&COUNT($B${R_FIRST}:$B${R_LAST})&" restraint points")', 7, LEFT, GREY)
+label("B11", f'=IF({ERR},MID($W$6,7,200),"Unit "&$E${U_ROW}&"  ·  L = "&TEXT({R("L",0)},"0.000")&" m  ·  Grade "&{R("grade")}&"  ·  "&{R("restraints",0)}&" restraint points")', 7, LEFT, GREY)
 label("F11", '=IF(COUNT(I15:I26)=0,"Governs: –","Governs: "&INDEX(D15:D26,MATCH(MAX(I15:I26),I15:I26,0)))', 7, LEFT, GREY)
 
 # ---------------- checks table ----------------
@@ -182,7 +183,7 @@ dv = DataValidation(type="list", formula1="=RFEM_UnitList", allow_blank=True)
 dv.error = "Pick a unit from the RFEM import (OAR > Import from RFEM)"; ws.add_data_validation(dv); dv.add(f"E{U_ROW}")
 label(f"B{SEC_OVR}", "Section override (blank = from RFEM)"); inp(f"E{SEC_OVR}")
 label(f"B{GR_OVR}", "Grade override (blank = from RFEM)"); inp(f"E{GR_OVR}")
-label(f"B33", "Members in unit"); calc("E33", f"={R('members')}")
+label(f"B33", "RFEM members (in order)"); calc("E33", f"={R('members')}")
 UNIT_COL = lambda n: f'IFERROR(INDEX(RFEM_Units,MATCH($E${U_ROW},INDEX(RFEM_Units,0,1),0),{n}),"")'
 props = [(U_ROW, "RFEM section", f"={UNIT_COL(4)}", None), (SEC_OVR, "RFEM grade", f"={UNIT_COL(5)}", None),
          (GR_OVR, "Member type", f"={UNIT_COL(6)}", None), (33, "Length L", f"={UNIT_COL(7)}", "m")]
@@ -215,8 +216,14 @@ ws.row_breaks.append(Break(id=42))
 heading(44, "Lateral Restraints (AS 4100 Cl. 5.4)")
 note(45, "Restraint type at each cross-section, per flange: F, P, L, U or C (– = none). x in mm from unit end 1 "
          "(start of the member set). C = continuously restrained to the next row on that flange.")
-note(46, "Unit ends are the RFEM end nodes, defaulted F / F – change them to suit (U at a free cantilever tip). "
-         "kt from the restraints; kl and kr from the factor box below.")
+note(46, "Unit ends are the RFEM end nodes, defaulted F / F – change them to suit (U at a free cantilever tip). kt from the restraints; "
+         "kl and kr from the factor box. Equal segments: e.g. 6 = 5 fly braces at L/6; a table row at the same x takes its place.")
+ws.merge_cells(f"B{EQ}:D{EQ}"); label(f"B{EQ}", "Equally spaced restraints  ·  n equal segments", 9, LEFT, GREEN, b=True)
+inp(f"E{EQ}", None, "0")
+label(f"F{EQ}", "top", 9, RIGHT, GREY); inp(f"G{EQ}", "L"); dvc_eq = DataValidation(type="list", formula1='"F,P,L,C,–"', allow_blank=True)
+label(f"H{EQ}", "bottom", 9, RIGHT, GREY); inp(f"I{EQ}", "L"); ws.add_data_validation(dvc_eq); dvc_eq.add(f"G{EQ}"); dvc_eq.add(f"I{EQ}")
+label(f"J{EQ}", "n − 1 at L/n", 7, LEFT, GREY, i=True)
+ws.row_dimensions[EQ].height = 16
 table_header(48, [(f"{c}48", t) for c, t in zip("BCDEFGHIJ", ["x (mm)", "Ref", "Restraint provided by", "Top flange",
                   "Bottom fl.", "αm top →", "αm bot. →", "kl top →", "kl bot. →"])], boxed=True)
 dvc = DataValidation(type="list", formula1='"F,P,L,U,C,–"', allow_blank=True); ws.add_data_validation(dvc)
